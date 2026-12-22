@@ -410,3 +410,9 @@ reset role;
 select pg_temp.check(not exists (select 1 from pg_class where relnamespace = 'public'::regnamespace
   and relkind in ('r', 'p') and has_table_privilege('authenticated', oid, 'truncate, references, trigger')),
   'signed-in users cannot truncate any table');
+
+-- ---------- every book has a work (022) ----------
+reset role;
+insert into books (id, title) values ('20000000-0000-0000-0000-0000000000f2', 'Loose');
+select pg_temp.check((select work_id is not null from books where id = '20000000-0000-0000-0000-0000000000f2'),
+  'a book added without a work gets one');
