@@ -72,14 +72,38 @@ paths:
     parameters: [{ $ref: "#/components/parameters/id" }]
     head: { x-status: planned, summary: How much has arrived, responses: { "200": { description: Offset } } }
     patch: { x-status: planned, summary: Send the next part, responses: { "204": { description: Stored } } }
-  /admin/import/audiobookshelf:
-    post: { x-status: planned, summary: Import a library, responses: { "202": { description: Queued } } }
-  /admin/scan:
-    post: { x-status: planned, summary: Relink moved folders, responses: { "202": { description: Queued } } }
+  # Admins with a second factor only. Lists and edits of members, books, reports and settings are
+  # database functions named admin_* (server/migrations/027_admin.sql), not routes here.
+  /admin/overview:
+    get: { summary: "What needs attention, counts and recent jobs", responses: { "200": { description: Done } } }
   /admin/jobs:
-    get: { x-status: planned, summary: Imports and conversions, responses: { "200": { description: Jobs } } }
+    post: { summary: "Start a folder scan or a backup", responses: { "202": { description: Done } } }
+  /admin/children:
+    post: { summary: "Make a child account", responses: { "201": { description: Done } } }
+  /admin/members:
+    get: { summary: "Everyone and what they may do", responses: { "200": { description: Done } } }
+  /admin/members/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    put: { summary: "Set upload, share, invites and whether they see your books", responses: { "200": { description: Done } } }
+    delete: { summary: "Remove a member and their child accounts", responses: { "200": { description: Done } } }
+  /admin/members/{id}/reset-factor:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: "Remove a lost second factor", responses: { "200": { description: Done } } }
+  /admin/members/{id}/sign-in-email:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: "Email a member their sign-in code", responses: { "200": { description: Done } } }
+  /admin/invites:
+    post: { summary: "Make an invite code", responses: { "201": { description: Done } } }
+  /admin/streams:
+    get: { summary: "Who is streaming and how much, never what", responses: { "200": { description: Done } } }
+  /admin/logs:
+    get: { summary: "Warnings and errors since the server started", responses: { "200": { description: Done } } }
+  /admin/health:
+    get: { summary: "Version, uptime, disk, database and converter", responses: { "200": { description: Done } } }
   /admin/backups:
-    post: { x-status: planned, summary: Back up now, responses: { "202": { description: Queued } } }
+    get: { summary: "Database backups by name, size and date; never their contents", responses: { "200": { description: Done } } }
+  /admin/backups/check:
+    post: { summary: "Check that the newest backup decrypts and is complete", responses: { "200": { description: Done } } }
   /features:
     get: { summary: "What this server can do: kindle (available, from_address, max_mb), push, koreader (server_path), lookup, convert", responses: { "200": { description: Features } } }
   /koreader:

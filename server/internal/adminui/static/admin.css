@@ -19,3 +19,11 @@ form{display:flex;flex-direction:column;gap:10px;max-width:320px}
 #toast{position:fixed;right:16px;bottom:16px;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px}
 :focus-visible{outline:2px solid var(--leaf);outline-offset:2px}
 @media (max-width:640px){body{display:block}nav{width:auto;flex-direction:row;overflow-x:auto}}
+select,textarea{font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:8px 10px;max-width:100%}
+textarea{width:100%;min-height:5em}
+label{display:inline-flex;gap:6px;align-items:center}
+.field{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 10px;max-width:560px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+.code{font-family:ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+.checks{display:flex;flex-wrap:wrap;gap:6px 14px}
+button.danger{color:var(--bad)}
