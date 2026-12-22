@@ -404,3 +404,9 @@ select pg_temp.login('b');
 insert into preferences (user_id, home_order, home_hidden) values (auth.uid(), '{new,continue}', '{friends}');
 select pg_temp.login('d');
 select pg_temp.check((select count(*) from preferences) = 0, 'preferences are private');
+
+-- ---------- no truncate (021) ----------
+reset role;
+select pg_temp.check(not exists (select 1 from pg_class where relnamespace = 'public'::regnamespace
+  and relkind in ('r', 'p') and has_table_privilege('authenticated', oid, 'truncate, references, trigger')),
+  'signed-in users cannot truncate any table');
