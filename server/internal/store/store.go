@@ -310,7 +310,7 @@ func (s *Store) Overview(ctx context.Context, u auth.User) (map[string]any, erro
 		'books', (select count(*) from public.books where deleted_at is null),
 		'members', (select count(*) from public.profiles),
 		'last_backup', (select max(finished_at) from public.jobs where kind = 'backup' and status = 'done'),
-		'jobs', coalesce((select jsonb_agg(j) from (select kind, status, error, created_at, detail from public.jobs order by created_at desc limit 20) j), '[]'))`).Scan(&raw)
+		'jobs', coalesce((select jsonb_agg(j) from (select id, kind, status, error, created_at, detail from public.jobs order by created_at desc limit 20) j), '[]'))`).Scan(&raw)
 	if err != nil {
 		return nil, translate(err)
 	}

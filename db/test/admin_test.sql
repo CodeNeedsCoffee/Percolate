@@ -28,6 +28,7 @@ grant execute on all functions in schema pg_temp to authenticated, anon;
 
 set role authenticated;
 select pg_temp.login('b');
+select pg_temp.check(not admin_check(), 'a member is told they are no admin');
 select pg_temp.fails('select admin_members()', '42501', 'a member cannot list members');
 select pg_temp.fails('select admin_books()', '42501', 'a member cannot list every book');
 select pg_temp.fails($q$select admin_set_admin(auth.uid(), true)$q$, '42501', 'a member cannot make themselves admin');

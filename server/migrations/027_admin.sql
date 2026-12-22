@@ -670,7 +670,13 @@ begin
   perform private.audit('koreader.revoked', who);
 end $$;
 
--- signed-in members may call these; each one checks for an admin itself
+-- so the page can tell someone who isn't an admin, before asking them for a second factor
+create function admin_check() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from private.staff where user_id = auth.uid())
+$$;
+
+-- signed-in members may call these; each of the others checks for an admin itself
 do $$
 declare f text;
 begin

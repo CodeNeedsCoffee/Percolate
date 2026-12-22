@@ -96,7 +96,7 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		mux.HandleFunc("GET /api/v1/admin/health", a.admin(a.health))
 		mux.HandleFunc("GET /api/v1/admin/backups", a.admin(a.backups))
 		mux.HandleFunc("POST /api/v1/admin/backups/check", a.admin(a.checkBackup))
-		mux.Handle("GET /admin/", adminui.Handler(origin(c.AuthURL)))
+		mux.Handle("GET /admin/", adminui.Handler(origin(c.AuthURL)+" "+origin(c.SupabaseURL)))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
