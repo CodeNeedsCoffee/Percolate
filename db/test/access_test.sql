@@ -67,6 +67,12 @@ select pg_temp.check(control_jam(current_setting('test.jam')::uuid, 0, true, 0) 
 select pg_temp.login('a');
 select pg_temp.check(control_jam(current_setting('test.jam')::uuid, 0, true, 1000) = 1, 'host controls jam');
 select pg_temp.check(control_jam(current_setting('test.jam')::uuid, 0, false, 0) is null, 'stale jam command ignored');
+select pg_temp.login('b');
+select pg_temp.denied($q$select end_jam(current_setting('test.jam')::uuid)$q$, 'only the host ends a jam');
+select pg_temp.login('a');
+select set_config('test.jam2', start_jam('20000000-0000-0000-0000-00000000000a')::text, false);
+select end_jam(current_setting('test.jam2')::uuid);
+select pg_temp.check(control_jam(current_setting('test.jam2')::uuid, 1, true, 0) is null, 'an ended jam takes no commands');
 insert into groups (id, name, owner_id) values ('30000000-0000-0000-0000-000000000001','Club','00000000-0000-0000-0000-00000000000a');
 insert into group_invites (code, group_id) values ('abc','30000000-0000-0000-0000-000000000001');
 insert into bookmarks (user_id, book_id, position_ms, note, scope, group_id) values
