@@ -198,3 +198,37 @@ func (a *api) cover(w http.ResponseWriter, r *http.Request, u auth.User) {
 	}
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no cover"})
 }
+
+func (a *api) members(w http.ResponseWriter, r *http.Request, u auth.User) {
+	m, err := a.store.Members(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": m})
+}
+
+func (a *api) setMember(w http.ResponseWriter, r *http.Request, u auth.User) {
+	var in struct {
+		Upload  bool `json:"can_upload"`
+		Share   bool `json:"can_share"`
+		Invites int  `json:"invite_limit"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := a.store.SetPermissions(r.Context(), u, r.PathValue("id"), in.Upload, in.Share, in.Invites); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
+}
+
+func (a *api) createInvite(w http.ResponseWriter, r *http.Request, u auth.User) {
+	code, err := a.store.CreateInvite(r.Context(), u)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"code": code})
+}

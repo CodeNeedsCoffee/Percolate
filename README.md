@@ -8,8 +8,36 @@
 A self-hosted server for audiobooks, ebooks and comics, with reading together built in: circles, listening
 together, shared highlights and wish lists. It's made to work with the Steeped app.
 
-**Status: early.** The design is being worked out and the database schema is drafted. There is no server to
-run yet.
+**Status: early, not ready for real use.** The server runs: invite-only sign-in, uploads, streaming, an
+Audiobookshelf import, backups and a small admin screen. The apps can't use it yet.
+
+## Run it
+
+You need a Supabase project (the free plan works), Docker, and a folder for your books.
+
+1. Create a file called `.env` next to `compose.yaml`:
+
+   ```
+   SUPABASE_URL=https://your-project.supabase.co
+   SUPABASE_ANON_KEY=your publishable key
+   DATABASE_URL=the "session pooler" connection string, with your database password
+   PERCOLATE_LIBRARY_PATH=/path/to/an/empty/folder/for/books
+   ```
+
+2. The folder must be writable by user id 10001: `sudo chown 10001 /path/to/books`.
+3. `docker compose up -d`. The server creates its tables on first start.
+4. Sign up once in your Supabase project, then make yourself admin:
+   `docker compose exec percolate percolate create-admin <your user id> <username> "<your name>"`.
+5. Open `http://your-server:8440/admin/`.
+
+Put it behind HTTPS before anyone uses it from outside your network.
+
+**Optional settings:** `SUPABASE_SERVICE_KEY` (child accounts and two-factor recovery), and
+`PERCOLATE_BACKUP_DIR=/backups` with a `PERCOLATE_BACKUP_KEY` of 20 characters or more (encrypted nightly
+backups; keep the key somewhere safe, since backups can't be read without it).
+
+**Moving from Audiobookshelf:** `percolate import <folder> <your user id>` copies a library without changing
+it, and `percolate import-progress <your user id> --dry-run` shows what listening progress would come across.
 
 ## License
 

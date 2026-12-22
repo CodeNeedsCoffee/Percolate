@@ -6,11 +6,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/accounts"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/adminui"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
@@ -53,6 +55,7 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 			"api_version":       APIVersion,
 			"supabase_url":      c.SupabaseURL,
 			"supabase_anon_key": c.SupabaseAnonKey,
+			"auth_url":          c.AuthURL,
 		})
 	})
 	if s != nil {
@@ -69,11 +72,24 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		mux.HandleFunc("GET /api/v1/admin/overview", a.admin(a.overview))
 		mux.HandleFunc("POST /api/v1/admin/jobs", a.admin(a.queueJob))
 		mux.HandleFunc("POST /api/v1/admin/children", a.admin(a.createChild))
+		mux.HandleFunc("GET /api/v1/admin/members", a.admin(a.members))
+		mux.HandleFunc("PUT /api/v1/admin/members/{id}", a.admin(a.setMember))
+		mux.HandleFunc("POST /api/v1/admin/invites", a.admin(a.createInvite))
+		mux.Handle("GET /admin/", adminui.Handler(origin(c.AuthURL)))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 	return headers(mux)
+}
+
+// origin is the scheme and host of an address, for the admin screen's content policy.
+func origin(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // signedIn requires a valid sign-in token. What the user may do is the database's decision.

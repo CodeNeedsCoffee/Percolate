@@ -296,3 +296,47 @@ func (s *Store) CreateAdmin(ctx context.Context, id, username, name string) erro
 		insert into private.staff select id from p on conflict do nothing`, id, username, name)
 	return translate(err)
 }
+
+// Member is one row of the admin's member list.
+type Member struct {
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Admin       bool   `json:"admin"`
+	Child       bool   `json:"child"`
+	CanUpload   bool   `json:"can_upload"`
+	CanShare    bool   `json:"can_share"`
+	Invites     int    `json:"invite_limit"`
+}
+
+// Members lists everyone. Callers check the request is an admin's first.
+func (s *Store) Members(ctx context.Context) ([]Member, error) {
+	rows, err := s.pool.Query(ctx, `select p.id::text, p.username, p.display_name,
+		exists (select 1 from private.staff x where x.user_id = p.id),
+		exists (select 1 from public.account_limits l where l.user_id = p.id),
+		coalesce(m.can_upload, false), coalesce(m.can_share, false), coalesce(m.invite_limit, 0)
+		from public.profiles p left join public.member_permissions m on m.user_id = p.id order by p.display_name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Member])
+}
+
+// SetPermissions changes what a member may do, as the admin.
+func (s *Store) SetPermissions(ctx context.Context, u auth.User, member string, upload, share bool, invites int) error {
+	if invites < 0 || invites > 1000 {
+		return ErrInvalid
+	}
+	return s.asUser(ctx, u, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `select public.set_member_permissions($1, $2, $3, $4)`, member, upload, share, invites)
+		return err
+	})
+}
+
+// CreateInvite returns a new single-use code.
+func (s *Store) CreateInvite(ctx context.Context, u auth.User) (code string, err error) {
+	err = s.asUser(ctx, u, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `select public.create_invite()`).Scan(&code)
+	})
+	return code, err
+}

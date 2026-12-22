@@ -1,0 +1,24 @@
+# Runs Percolate. Put your settings in a file called .env next to this one.
+services:
+  percolate:
+    build: ./server
+    image: percolate:local
+    restart: unless-stopped
+    ports:
+      - "${PERCOLATE_PORT:-8440}:8440"
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:?set SUPABASE_URL in .env}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?set SUPABASE_ANON_KEY in .env}
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      PERCOLATE_NAME: ${PERCOLATE_NAME:-Percolate}
+      PERCOLATE_MAX_STREAMS: ${PERCOLATE_MAX_STREAMS:-15}
+      PERCOLATE_BACKUP_DIR: ${PERCOLATE_BACKUP_DIR:-}
+      PERCOLATE_BACKUP_KEY: ${PERCOLATE_BACKUP_KEY:-}
+      PERCOLATE_BACKUP_HOOK: ${PERCOLATE_BACKUP_HOOK:-}
+    volumes:
+      - ${PERCOLATE_LIBRARY_PATH:?set PERCOLATE_LIBRARY_PATH in .env}:/library
+      - ${PERCOLATE_BACKUP_PATH:-percolate-backups}:/backups
+volumes:
+  percolate-backups:
