@@ -2,6 +2,8 @@ package importer
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -175,7 +178,7 @@ func Progress(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string, name
 					continue
 				}
 				tag, err := tx.Exec(ctx, `insert into public.listening_sessions (id, user_id, book_id, started_at, listened_ms)
-					values ($1, $2, $3, $4, $5) on conflict (id) do nothing`, x.ID, user, t.audio, time.UnixMilli(x.StartedAt), ms)
+					values ($1, $2, $3, $4, $5) on conflict (id) do nothing`, sessionID(x.ID), user, t.audio, time.UnixMilli(x.StartedAt), ms)
 				if err != nil {
 					return rep, err
 				}
@@ -216,6 +219,17 @@ func Progress(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string, name
 		return rep, nil // the deferred rollback discards everything
 	}
 	return rep, tx.Commit(ctx)
+}
+
+// sessionID keeps Audiobookshelf's UUIDs and turns the other ids that players make up (such as
+// "steeped-123-0") into a stable one, so running the import again does not count them twice.
+func sessionID(id string) string {
+	var u pgtype.UUID
+	if u.Scan(id) == nil {
+		return id
+	}
+	sum := md5.Sum([]byte(id))
+	return hex.EncodeToString(sum[:])
 }
 
 func writeProgress(ctx context.Context, tx pgx.Tx, user string, t target, p absProgress) (int, error) {

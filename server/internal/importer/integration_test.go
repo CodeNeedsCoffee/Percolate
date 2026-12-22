@@ -129,7 +129,7 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 			{"libraryItemId":"e","ebookProgress":0.25,"ebookLocation":"cfi","lastUpdate":2000},{"libraryItemId":"gone","progress":1,"lastUpdate":1}],
 			"bookmarks":[{"libraryItemId":"a","title":"here","time":12}]}`,
 		"/api/users/u2":                    `{"mediaProgress":[{"libraryItemId":"a","currentTime":1,"lastUpdate":9}]}`,
-		"/api/users/u1/listening-sessions": `{"numPages":1,"sessions":[{"id":"11111111-1111-1111-1111-111111111111","libraryItemId":"a","timeListening":60,"startedAt":1000}]}`,
+		"/api/users/u1/listening-sessions": `{"numPages":1,"sessions":[{"id":"11111111-1111-1111-1111-111111111111","libraryItemId":"a","timeListening":60,"startedAt":1000},{"id":"steeped-1797570320602034-0","libraryItemId":"a","timeListening":30,"startedAt":2000}]}`,
 		"/api/users/u2/listening-sessions": `{"numPages":0,"sessions":[]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -153,11 +153,11 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 		t.Fatalf("dry run: %+v %v, rows %d", dry, err, count())
 	}
 	real, err := Progress(ctx, db, abs, owner, names, false)
-	if err != nil || real.Written != 4 || count() != 4 || real.CollectionBooks != 1 {
+	if err != nil || real.Written != 5 || count() != 5 || real.CollectionBooks != 1 {
 		t.Fatalf("run: %+v %v, rows %d", real, err, count())
 	}
 	again, err := Progress(ctx, db, abs, owner, names, false)
-	if err != nil || again.Written != 0 || count() != 4 {
+	if err != nil || again.Written != 0 || count() != 5 {
 		t.Fatalf("second run: %+v %v", again, err)
 	}
 }
