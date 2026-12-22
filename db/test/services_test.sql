@@ -32,3 +32,10 @@ delete from books where id = '20000000-0000-0000-0040-00000000000a';
 select pg_temp.check((select count(*) from private.files_to_delete where storage_key in ('s/a.cbz', 's/a.cbr')) = 2,
   'the converted copy and the upload both go');
 delete from private.files_to_delete where storage_key like 's/a.%';
+
+-- the server-down notice asks Supabase to send it
+insert into private.project values (true, 'https://example.supabase.co');
+insert into notifications (user_id, event, data) values ('00000000-0000-0000-0040-00000000000a', 'server.down', '{}');
+select pg_temp.check(exists (select 1 from net.http_request_queue
+  where url = 'https://example.supabase.co/functions/v1/server-down'), 'a server-down notice calls the sender');
+delete from private.project;

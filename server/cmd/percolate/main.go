@@ -68,6 +68,11 @@ func run() error {
 	if len(applied) > 0 {
 		slog.Info("database updated", "changes", len(applied))
 	}
+	// where the database calls the server-down function when this server goes quiet
+	if _, err := db.Pool().Exec(ctx, `insert into private.project (url) values ($1)
+		on conflict (only_row) do update set url = excluded.url`, c.SupabaseURL); err != nil {
+		return fmt.Errorf("database update failed: %w", err)
+	}
 	library, err := os.OpenRoot(c.LibraryDir) // nothing outside it can be opened
 	if err != nil {
 		return err
