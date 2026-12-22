@@ -95,9 +95,22 @@ services:
       # encrypted nightly. These sit on the same machine: copy them, and the key, somewhere else.
       PERCOLATE_BACKUP_DIR: /backups
       PERCOLATE_BACKUP_KEY: ${BACKUP_KEY:?}
+      # optional: Send to Kindle, push and plugins (README)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_NAME: ${SMTP_NAME:-}
+      PERCOLATE_CONTACT: ${PERCOLATE_CONTACT:-}
+      FIREBASE_SERVICE_ACCOUNT_FILE: ${FIREBASE_IN_CONTAINER:-}
+      PERCOLATE_PLUGIN_DIR: /plugins
     volumes:
       - library:/library
       - backups:/backups
+      - ./secrets:/secrets:ro
+      - ./plugins:/plugins:ro
 volumes:
   db:
   library:

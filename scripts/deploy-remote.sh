@@ -12,8 +12,9 @@
 # The server url must reach port 8440 on the host and the api url port 8441 (hosted: only 8440).
 # Settings and secrets stay in a folder on the host: PERCOLATE_REMOTE_DIR, default
 # /DATA/AppData/percolate. hosted reads these from .env there, or copies them from the settings
-# file: SUPABASE_URL, SUPABASE_ANON_KEY, DATABASE_URL, and if used SUPABASE_SERVICE_KEY and
-# SUPABASE_JWT_SECRET. Nothing else in that file is copied.
+# file: SUPABASE_URL, SUPABASE_ANON_KEY, DATABASE_URL, and if used SUPABASE_SERVICE_KEY,
+# SUPABASE_JWT_SECRET and the SMTP_ lines (Send to Kindle). Nothing else in that file is copied,
+# except the Firebase service account file its FIREBASE_SERVICE_ACCOUNT_FILE line names (push).
 set -euo pipefail
 caller=$PWD
 cd "$(dirname "$0")/.."
@@ -24,7 +25,7 @@ dc() { r "cd $dir && docker compose $*"; }
 sql() { r "cd $dir && . ./.env && docker compose exec -T -e PGPASSWORD=\$DB_PASSWORD db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -tAq $*"; }
 
 copy_images() { # build the server, then copy whatever the host lacks
-  podman build -q -t percolate:local server >/dev/null
+  podman build -q --build-arg VERSION="$(git describe --tags --always)" -t percolate:local server >/dev/null
   for image in localhost/percolate:local "$@"; do
     name=${image#docker.io/} name=${name#library/} name=${name#localhost/}
     ours=$(podman image inspect --format '{{.Id}}' "$image")
@@ -53,6 +54,7 @@ up() {
 
   r "mkdir -p $dir && chmod 700 $dir"
   r "cat > $dir/compose.yaml" < deploy/compose.yaml
+  host_folders
   r "cat > $dir/gateway.mjs && chmod 644 $dir/gateway.mjs" < scripts/local-gateway.mjs
   if ! r "grep -q '^DB_PASSWORD=' $dir/.env 2>/dev/null"; then
     python3 - <<'PY' | r "umask 077; cat >> $dir/.env"
@@ -90,12 +92,29 @@ PY
   dc ps
 }
 
+# folders the server reads from, made before Docker would make them as root
+host_folders() { r "mkdir -p $dir/secrets $dir/plugins && chmod 755 $dir/secrets $dir/plugins"; }
+
+# the Firebase key file named in the settings file, if any, so that the server can send push
+copy_firebase() {
+  local key from
+  from=$(sed -n 's/^\(export \)\{0,1\}FIREBASE_SERVICE_ACCOUNT_FILE=//p' "$1" | tail -1 | tr -d "\"'")
+  [ -n "$from" ] || return 0
+  [[ $from = /* ]] || from=$(dirname "$1")/$from
+  [ -f "$from" ] || { echo "the Firebase service account file named in the settings file isn't there" >&2; exit 1; }
+  # readable inside the server's container; the folder holding it is closed to others on the host
+  r "cat > $dir/secrets/firebase.json && chmod 644 $dir/secrets/firebase.json" < "$from"
+  key=FIREBASE_IN_CONTAINER
+  r "sed -i '/^$key=/d' $dir/.env && echo '$key=/secrets/firebase.json' >> $dir/.env"
+}
+
 # only these leave the settings file, quoted so that both Compose and the shell read them as they are
 hosted_settings() {
   python3 -I - "$1" <<'PY'
 import sys
 needed = ["SUPABASE_URL", "SUPABASE_ANON_KEY", "DATABASE_URL"]
-wanted = needed + ["SUPABASE_SERVICE_KEY", "SUPABASE_JWT_SECRET"]
+wanted = needed + ["SUPABASE_SERVICE_KEY", "SUPABASE_JWT_SECRET",
+                   "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"]
 found = {}
 for line in open(sys.argv[1]):
     key, eq, value = line.strip().removeprefix("export ").partition("=")
@@ -124,13 +143,18 @@ hosted() {
   fi
   r "mkdir -p $dir && chmod 700 $dir && touch $dir/.env && chmod 600 $dir/.env"
   if [ -n "$settings" ]; then
-    printf '%s\n' "$settings" | r "cd $dir && umask 077 && { grep -vE '^(SUPABASE_(URL|ANON_KEY|SERVICE_KEY|JWT_SECRET)|DATABASE_URL)=' .env || true; cat; } > .env.new && mv .env.new .env"
+    # a setting left out of the file keeps what the host already has
+    local names
+    names=$(printf '%s\n' "$settings" | cut -d= -f1 | paste -sd'|')
+    printf '%s\n' "$settings" | r "cd $dir && umask 077 && { grep -vE '^($names)=' .env || true; cat; } > .env.new && mv .env.new .env"
   fi
   local key
   for key in SUPABASE_URL SUPABASE_ANON_KEY DATABASE_URL; do
     r "grep -q '^$key=.' $dir/.env" || { echo "$key is not in $dir/.env on the host. Give a settings file." >&2; exit 1; }
   done
   backup_key
+  host_folders
+  if [ -n "$file" ]; then copy_firebase "$file"; fi
 
   copy_images
   r "cat > $dir/compose.yaml" < deploy/compose.hosted.yaml

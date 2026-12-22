@@ -80,6 +80,39 @@ paths:
     get: { x-status: planned, summary: Imports and conversions, responses: { "200": { description: Jobs } } }
   /admin/backups:
     post: { x-status: planned, summary: Back up now, responses: { "202": { description: Queued } } }
-  /kindle/{id}:
+  /features:
+    get: { summary: "What this server can do: kindle (available, from_address, max_mb), push, koreader (server_path), lookup, convert", responses: { "200": { description: Features } } }
+  /koreader:
+    get: { summary: "Your e-reader logins: server_path and readers (device_id, name, username, last_seen_at)", responses: { "200": { description: Logins } } }
+    post:
+      summary: "Make a login for an e-reader. Send {name}. The password is returned this once."
+      responses: { "201": { description: "server_path, device_id, username, password" } }
+  /koreader/{device}:
+    parameters: [{ name: device, in: path, required: true, schema: { type: string, format: uuid } }]
+    delete: { summary: Remove an e-reader login, responses: { "204": { description: Removed } } }
+  /books/{id}/lookup:
     parameters: [{ $ref: "#/components/parameters/id" }]
-    post: { x-status: planned, summary: Send an ebook to the caller's Kindle, responses: { "202": { description: Queued } } }
+    get:
+      summary: "Possible details for a book (uploader or admin). Optional title, author, isbn to search for instead."
+      responses: { "200": { description: "results (source, id, title, subtitle, authors, year, isbn, cover_url, description), problems" } }
+  /lookup/works/{work}:
+    parameters: [{ name: work, in: path, required: true, schema: { type: string } }]
+    get: { summary: "An Open Library result's description", responses: { "200": { description: description } } }
+  /books/{id}/details:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    put:
+      summary: "Save chosen details (uploader or admin): title, subtitle, description, isbn, authors, openlibrary_work. Absent ones are left alone."
+      responses: { "200": { description: Saved } }
+  /files/{id}/convert:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: Make a CBR readable now, responses: { "200": { description: Already readable }, "202": { description: Converting } } }
+  /admin/update:
+    get: { summary: "current, latest, newer, url, checked_at", responses: { "200": { description: Status } } }
+  /admin/plugins:
+    get: { summary: "slug, name, kind, code_sha256, approved", responses: { "200": { description: Plugins } } }
+  /admin/plugins/{slug}:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    put: { summary: "Send {approved, code_sha256} with the digest that was shown", responses: { "200": { description: Saved } } }
+  /admin/plugins/{slug}/run:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    post: { summary: Run an approved importer, responses: { "202": { description: Queued } } }

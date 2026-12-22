@@ -17,6 +17,9 @@ import (
 	"time"
 )
 
+// Address is where new clients look. Tests point it elsewhere.
+var Address = "https://openlibrary.org"
+
 // Book is one possible match.
 type Book struct {
 	Source      string   `json:"source"`
@@ -51,7 +54,7 @@ type cached struct {
 
 // New makes a client. contact is optional.
 func New(version, contact string) *Client {
-	c := &Client{Base: "https://openlibrary.org", HTTP: &http.Client{Timeout: 15 * time.Second},
+	c := &Client{Base: Address, HTTP: &http.Client{Timeout: 15 * time.Second},
 		Agent: "Percolate/" + version, gap: 1100 * time.Millisecond}
 	if contact != "" {
 		c.Agent += " (" + contact + ")"

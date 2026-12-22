@@ -17,8 +17,20 @@ services:
       PERCOLATE_BACKUP_DIR: ${PERCOLATE_BACKUP_DIR:-}
       PERCOLATE_BACKUP_KEY: ${PERCOLATE_BACKUP_KEY:-}
       PERCOLATE_BACKUP_HOOK: ${PERCOLATE_BACKUP_HOOK:-}
+      # optional: Send to Kindle, push and plugins (README)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PERCOLATE_CONTACT: ${PERCOLATE_CONTACT:-}
+      FIREBASE_SERVICE_ACCOUNT_FILE: ${FIREBASE_SERVICE_ACCOUNT_PATH:+/secrets/firebase.json}
+      PERCOLATE_PLUGIN_DIR: ${PERCOLATE_PLUGIN_PATH:+/plugins}
     volumes:
       - ${PERCOLATE_LIBRARY_PATH:?set PERCOLATE_LIBRARY_PATH in .env}:/library
       - ${PERCOLATE_BACKUP_PATH:-percolate-backups}:/backups
+      - ${FIREBASE_SERVICE_ACCOUNT_PATH:-/dev/null}:/secrets/firebase.json:ro
+      - ${PERCOLATE_PLUGIN_PATH:-percolate-plugins}:/plugins:ro
 volumes:
   percolate-backups:
+  percolate-plugins:

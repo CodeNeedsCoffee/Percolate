@@ -94,6 +94,65 @@ With email on, the codes page shows nothing. Anyone who can reach your sign-in a
 a code to any address (at most 30 emails an hour), so keep an eye on the account. Proton is
 [not meant for bulk mail](https://proton.me/support/email-sending-limits).
 
+## Optional services
+
+Each of these is off until you set it up, except book lookup and the update check, which only run when
+someone asks. Put the settings in `.env`.
+
+**Send to Kindle by email.** Set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` if the sending
+address differs from the user name (`SMTP_PORT` is 587 unless you set it; 465 also works). For Proton, the
+host is `smtp.protonmail.ch` and the password is an SMTP token (see "Sending email"). The server needs these
+even when your Supabase project already sends sign-in email. Each person saves their Kindle's address in the
+app and adds your sending address to Amazon's approved senders. EPUB and PDF only, up to 25 MB
+(`PERCOLATE_KINDLE_MAX_MB`), 20 books a day each.
+
+**KOReader.** Make a login for each e-reader in the app. In KOReader, open a book, then **Progress sync →
+Custom sync server**, enter your server's address followed by `/koreader`, and choose **Login** (not
+Register). Leave document matching on "Binary", so the server can tell which book it is. Places sync both
+ways: from the app, KOReader jumps to the right EPUB chapter or comic page, not the exact line. For PDFs it
+syncs between e-readers and into the app, but not from the app to an e-reader. KOReader's sync protocol has
+no two-factor step, so each login is separate and can be removed.
+
+**Comics in CBR.** These are converted to CBZ at night, or when asked. The uploaded file is kept until its
+book is deleted, so it takes about twice the space on disk.
+
+**Book details** come from [Open Library](https://openlibrary.org/developers/api), only when an uploader or
+admin looks a book up. Set `PERCOLATE_CONTACT` to an email or web address if you want them to be able to reach
+you (they then allow faster requests). `PERCOLATE_LOOKUP=off` turns it off.
+
+**Updates.** When an admin asks, the server asks GitHub for the latest release. Nothing about your server is
+sent. `PERCOLATE_UPDATE_CHECK=off` turns it off.
+
+**Push notifications** go through Firebase, to apps built with that same Firebase project. In the Firebase
+console, make a project, then **Project settings → Service accounts → Generate new private key**. With
+`compose.yaml`, set `FIREBASE_SERVICE_ACCOUNT_PATH` to the downloaded file; it must be readable by user id
+10001. With `deploy-remote.sh hosted`, set `FIREBASE_SERVICE_ACCOUNT_FILE` in the settings file. Keep the file
+secret. People are sent only the kinds they choose, and nothing until they do. A "server is down" push can't
+come from this server.
+
+**Plugins** are small programs you add yourself: one folder each in the plugin folder (`PERCOLATE_PLUGIN_PATH`
+with `compose.yaml`; `plugins/` beside `.env` with `deploy-remote.sh`), holding `plugin.json` and the program:
+
+```json
+{ "name": "Copy backups to my NAS", "kind": "backup", "exec": "run.sh" }
+```
+
+The program gets one JSON object on standard input and may print one. The image has `sh` and the usual small
+tools, so anything more has to be in the folder, for example a single static binary such as `rclone`.
+
+| Kind | Given | Prints |
+|---|---|---|
+| `backup` | `{"event":"backup","dir"}`, after each backup. The files there are already encrypted | nothing |
+| `notify` | `{"event":"notify","notice":{"event","text","data","created_at"}}`, for what admins are told | nothing |
+| `metadata` | `{"event":"lookup","title","author","isbn"}` | `{"books":[{"title","authors","isbn","year","description"}]}` |
+| `import` | `{"event":"import","dir"}`: fill `dir` with `Author/Book/` folders | nothing |
+
+An admin approves a plugin before it runs, and changing any of its files withdraws the approval. It gets none
+of the server's settings or keys, can't read the library, and can write only to its own temporary folder (an
+importer: the folder it fills). This uses Linux's Landlock; on a kernel without it plugins don't run unless you
+set `PERCOLATE_PLUGINS_UNCONFINED=yes`. A plugin **can** use the network, and runs as the same user as the
+server, so add only ones you trust. Keep a plugin's own passwords in its folder.
+
 ## License
 
 [AGPL-3.0](LICENSE)
