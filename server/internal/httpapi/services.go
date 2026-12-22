@@ -10,6 +10,7 @@ import (
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/openlibrary"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/plugin"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/update"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/worker"
@@ -40,6 +41,8 @@ func (a *api) serviceRoutes(mux *http.ServeMux, c config.Config, bg *worker.Work
 	mux.HandleFunc("GET /api/v1/admin/update", a.admin(a.checkUpdate))
 	mux.HandleFunc("GET /api/v1/admin/plugins", a.admin(a.listPlugins))
 	mux.HandleFunc("PUT /api/v1/admin/plugins/{slug}", a.admin(a.approvePlugin))
+	mux.HandleFunc("GET /api/v1/admin/plugin-catalog", a.admin(a.pluginCatalog))
+	mux.HandleFunc("POST /api/v1/admin/plugin-catalog/{slug}", a.admin(a.installPlugin))
 	mux.HandleFunc("POST /api/v1/admin/plugins/{slug}/run", a.admin(a.runImporter))
 }
 
@@ -232,6 +235,56 @@ func (a *api) listPlugins(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": list})
+}
+
+// catalog reads the host's chosen list, or says why there is none.
+func (a *api) catalog(w http.ResponseWriter, r *http.Request) ([]plugin.Entry, bool) {
+	if a.services.worker == nil || a.services.config.PluginDir == "" || a.services.config.PluginCatalog == "" {
+		unavailable(w)
+		return nil, false
+	}
+	entries, err := plugin.Catalog(r.Context(), a.services.config.PluginCatalog)
+	if err != nil {
+		slog.Warn("plugin catalog", "error", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "couldn't read the plugin catalog"})
+		return nil, false
+	}
+	return entries, true
+}
+
+func (a *api) pluginCatalog(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	if entries, ok := a.catalog(w, r); ok {
+		writeJSON(w, http.StatusOK, map[string]any{"plugins": entries})
+	}
+}
+
+// installPlugin downloads a plugin from the catalog. It still needs approval before it runs.
+func (a *api) installPlugin(w http.ResponseWriter, r *http.Request, u auth.User) {
+	entries, ok := a.catalog(w, r)
+	if !ok {
+		return
+	}
+	for _, e := range entries {
+		if e.Slug != r.PathValue("slug") {
+			continue
+		}
+		if err := plugin.Install(r.Context(), a.services.config.PluginDir, e); err != nil {
+			slog.Warn("plugin install", "plugin", e.Slug, "error", err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "couldn't install it: " + err.Error()})
+			return
+		}
+		if err := a.services.worker.Register(r.Context()); err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := a.store.Note(r.Context(), u, "plugin.installed "+e.Slug+" "+e.Version, u.ID); err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]string{"status": "installed"})
+		return
+	}
+	writeError(w, store.ErrNotFound)
 }
 
 func (a *api) approvePlugin(w http.ResponseWriter, r *http.Request, _ auth.User) {

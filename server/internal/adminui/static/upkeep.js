@@ -69,6 +69,22 @@ pages.Settings = async () => {
     tools(button('Send me a test notice', async () => { await rpc('admin_test_notice'); toast('Sent; look in the app'); }))];
 };
 
+// plugins the host's chosen catalog offers; shown only when one is set
+function catalogSection() {
+  const found = el('div');
+  return [h2('Plugin catalog'), tools(button('Browse', async () => {
+    const { plugins } = await api('/admin/plugin-catalog').catch(e => {
+      throw e.status === 501 ? new Error('No catalog is set in the server’s settings') : e;
+    });
+    found.replaceChildren(list(plugins.map(p => row(`${p.name} ${p.version}`, `${p.kind}. ${p.description}`,
+      danger('Install', `Install ${p.name}? It is a program that will run on your server once you approve it.`, async () => {
+        await api('/admin/plugin-catalog/' + p.slug, {});
+        toast('Installed; approve it above');
+        await render();
+      }))), 'The catalog is empty'));
+  })), found];
+}
+
 pages.More = async () => {
   const [releases, addons, deliveries, audit] = await Promise.all([rpc('admin_releases'),
     api('/admin/plugins').catch(e => { if (e.status === 501) return null; throw e; }), rpc('admin_deliveries'), rpc('admin_audit')]);
@@ -100,6 +116,7 @@ pages.More = async () => {
       // approval is for exactly the files listed, so a changed plugin asks again
       button(p.approved ? 'Withdraw' : 'Approve', after(() => api('/admin/plugins/' + p.slug, { approved: !p.approved, code_sha256: p.code_sha256 }, 'PUT'))))),
       'No plugins in the server’s plugin folder') : note('No plugin folder is set up.'),
+    catalogSection(),
     h2('Kindle sends not delivered'), list(deliveries.kindle.map(k => row(k.title, `${k.member}, ${k.status}${k.error ? ': ' + k.error : ''}, ${when(k.created_at)}`)), 'None'),
     h2('KOReader logins'), list(deliveries.koreader.map(k => row(k.username, `${k.member}, ${k.device}${k.revoked_at ? ', revoked' : ''}`,
       k.revoked_at ? null : danger('Revoke', `Revoke ${k.username}?`, after(() => rpc('admin_revoke_koreader', { p_username: k.username }))))), 'None'),

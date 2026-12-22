@@ -31,11 +31,12 @@ services:
       PERCOLATE_CONTACT: ${PERCOLATE_CONTACT:-}
       FIREBASE_SERVICE_ACCOUNT_FILE: ${FIREBASE_IN_CONTAINER:-}
       PERCOLATE_PLUGIN_DIR: /plugins
+      PERCOLATE_PLUGIN_CATALOG: ${PERCOLATE_PLUGIN_CATALOG:-}
     volumes:
       - library:/library
       - backups:/backups
       - ./secrets:/secrets:ro
-      - ./plugins:/plugins:ro
+      - ./plugins:/plugins   # written only when an admin installs from the catalog
 volumes:
   library:
   backups:

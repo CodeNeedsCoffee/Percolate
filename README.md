@@ -147,6 +147,10 @@ tools, so anything more has to be in the folder, for example a single static bin
 | `metadata` | `{"event":"lookup","title","author","isbn"}` | `{"books":[{"title","authors","isbn","year","description"}]}` |
 | `import` | `{"event":"import","dir"}`: fill `dir` with `Author/Book/` folders | nothing |
 
+Set `PERCOLATE_PLUGIN_CATALOG` to the https address of a list of plugins to install them from the admin page. The
+list is JSON: `[{"slug", "name", "kind", "description", "version", "url", "sha256"}]`, where `url` is a zip of the
+plugin folder's files and `sha256` is the zip's. Only point it at a list you trust.
+
 An admin approves a plugin before it runs, and changing any of its files withdraws the approval. It gets none
 of the server's settings or keys, can't read the library, and can write only to its own temporary folder (an
 importer: the folder it fills). This uses Linux's Landlock; on a kernel without it plugins don't run unless you

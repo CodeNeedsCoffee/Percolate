@@ -13,6 +13,7 @@ type Services struct {
 	PluginDir   string // empty turns plugins off
 	// UnconfinedPlugins lets plugins run on a kernel that can't restrict what they read.
 	UnconfinedPlugins bool
+	PluginCatalog     string // https address of a list of plugins to install from; optional
 	Contact           string // given to Open Library so they can reach the host; optional
 	LookupOff         bool
 	UpdateRepo        string // "owner/name" on GitHub; empty turns the update check off
@@ -53,6 +54,7 @@ func loadServices(getenv func(string) string) (Services, []error) {
 		Firebase:          getenv("FIREBASE_SERVICE_ACCOUNT_FILE"),
 		PluginDir:         getenv("PERCOLATE_PLUGIN_DIR"),
 		UnconfinedPlugins: getenv("PERCOLATE_PLUGINS_UNCONFINED") == "yes",
+		PluginCatalog:     getenv("PERCOLATE_PLUGIN_CATALOG"),
 		Contact:           getenv("PERCOLATE_CONTACT"),
 		LookupOff:         getenv("PERCOLATE_LOOKUP") == "off",
 		UpdateRepo:        or(getenv("PERCOLATE_UPDATE_REPO"), upstream),

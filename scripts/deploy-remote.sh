@@ -51,6 +51,7 @@ up() {
   local server_url=${1:?server url} api_url=${2:?api url}
   copy_images docker.io/library/node:22-slim docker.io/supabase/postgres:17.6.1.143 \
     docker.io/supabase/gotrue:v2.180.0 docker.io/postgrest/postgrest:v13.0.4
+  own_plugins
 
   r "mkdir -p $dir && chmod 700 $dir"
   r "cat > $dir/compose.yaml" < deploy/compose.yaml
@@ -93,7 +94,12 @@ PY
 }
 
 # folders the server reads from, made before Docker would make them as root
-host_folders() { r "mkdir -p $dir/secrets $dir/plugins && chmod 755 $dir/secrets $dir/plugins"; }
+# the server installs catalog plugins there, as its own user; needs the image to be on the host
+own_plugins() { r "docker run --rm -v $dir/plugins:/plugins --user root --entrypoint chown percolate:local 10001:10001 /plugins"; }
+
+host_folders() {
+  r "mkdir -p $dir/secrets $dir/plugins && chmod 755 $dir/secrets $dir/plugins"
+}
 
 # the Firebase key file named in the settings file, if any, so that the server can send push
 copy_firebase() {
@@ -157,6 +163,7 @@ hosted() {
   if [ -n "$file" ]; then copy_firebase "$file"; fi
 
   copy_images
+  own_plugins
   r "cat > $dir/compose.yaml" < deploy/compose.hosted.yaml
   # takes away the box's own database and sign-in containers. Their volumes, and the books, stay
   dc up -d --remove-orphans
