@@ -96,3 +96,30 @@ reset role;
 delete from private.staff where user_id <> pg_temp.uid('a');
 set role authenticated;
 select pg_temp.fails($q$select admin_set_admin(auth.uid(), false)$q$, '22023', 'the last admin stays');
+
+-- ---------- moderation and credits (028) ----------
+reset role;
+insert into groups (id, name, owner_id) values ('30000000-0000-0000-0002-000000000001', 'Circle', pg_temp.uid('b'));
+insert into group_members (group_id, user_id, role) values
+ ('30000000-0000-0000-0002-000000000001', pg_temp.uid('b'), 'owner'),
+ ('30000000-0000-0000-0002-000000000001', pg_temp.uid('c'), 'member') on conflict do nothing;
+insert into group_posts (id, group_id, author_id, body) values
+ ('30000000-0000-0000-0002-000000000002', '30000000-0000-0000-0002-000000000001', pg_temp.uid('b'), 'hello');
+set role authenticated;
+select pg_temp.login('c');
+select pg_temp.fails($q$select set_group_role('30000000-0000-0000-0002-000000000001', auth.uid(), 'moderator')$q$, '42501', 'a member cannot promote themselves');
+select pg_temp.fails($q$select set_book_credits('20000000-0000-0000-0002-00000000000b', '{x}')$q$, '42501', 'only the owner or an admin edits credits');
+insert into reports (reporter_id, subject_type, subject_id, reason) values (auth.uid(), 'post', '30000000-0000-0000-0002-000000000002', 'test');
+reset role;
+create temp table rep as select id from reports where subject_id = '30000000-0000-0000-0002-000000000002';
+grant select on rep to authenticated;
+set role authenticated;
+select pg_temp.fails('select remove_reported(id) from rep', '42501', 'a plain member cannot remove a reported post');
+select pg_temp.login('b');
+select set_group_role('30000000-0000-0000-0002-000000000001', pg_temp.uid('c'), 'moderator');
+select pg_temp.login('c');
+select remove_reported(id) from rep;
+select pg_temp.check((select count(*) from group_posts where id = '30000000-0000-0000-0002-000000000002') = 0, 'a moderator removes a reported post');
+select pg_temp.login('b');
+select set_book_credits('20000000-0000-0000-0002-00000000000b', array['New Author'], null, 'Stripes', 3);
+select pg_temp.check((select count(*) from book_people b join people p on p.id = b.person_id where p.name = 'New Author') = 1, 'the owner sets the author');
