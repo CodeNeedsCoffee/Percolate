@@ -13,19 +13,28 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/accounts"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/httpapi"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/importer"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/migrate"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/worker"
 	"github.com/CodeNeedsCoffee/Percolate/server/migrations"
 )
 
 func main() {
 	command := run
 	if len(os.Args) > 1 {
-		command = func() error { return runImport(os.Args[1:]) }
+		switch os.Args[1] {
+		case "create-admin":
+			command = func() error { return createAdmin(os.Args[2:]) }
+		case "decrypt-backup":
+			command = func() error { return decrypt(os.Args[2:]) }
+		default:
+			command = func() error { return runImport(os.Args[1:]) }
+		}
 	}
 	if err := command(); err != nil {
 		slog.Error("stopped", "error", err)
@@ -57,7 +66,9 @@ func run() error {
 		return err
 	}
 	defer library.Close()
-	handler := httpapi.New(c, db, auth.New(c.SupabaseURL, c.JWTSecret), library)
+	handler := httpapi.New(c, db, auth.New(c.SupabaseURL, c.JWTSecret), library, accounts.New(c.AuthURL, c.ServiceKey))
+	bg := &worker.Worker{DB: db.Pool(), Library: library, DatabaseURL: c.DatabaseURL, BackupDir: c.BackupDir, BackupKey: c.BackupKey, Hook: c.BackupHook}
+	go bg.Run(ctx)
 	// no overall write timeout: long downloads and streams are normal
 	srv := &http.Server{Addr: c.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	failed := make(chan error, 1)
@@ -144,4 +155,44 @@ func runImport(args []string) error {
 		slog.Warn("not imported", "book", p)
 	}
 	return err
+}
+
+// createAdmin makes the first admin. The person signs in once first, so the account exists.
+//
+//	percolate create-admin <user id> <username> <display name>
+func createAdmin(args []string) error {
+	if len(args) != 3 {
+		return errors.New("usage: percolate create-admin <user id from Supabase> <username> <display name>")
+	}
+	c, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	db, err := store.Open(ctx, c.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if _, err := migrate.Run(ctx, db.Pool(), migrations.FS); err != nil {
+		return err
+	}
+	if err := db.CreateAdmin(ctx, args[0], args[1], args[2]); err != nil {
+		return err
+	}
+	slog.Info("admin created; set up two-factor sign-in before using admin features")
+	return nil
+}
+
+// decrypt restores one backup file to standard output, using PERCOLATE_BACKUP_KEY.
+func decrypt(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: percolate decrypt-backup <file> > restored")
+	}
+	f, err := os.Open(args[0])
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return worker.Decrypt(os.Stdout, f, os.Getenv("PERCOLATE_BACKUP_KEY"))
 }

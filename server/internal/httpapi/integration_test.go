@@ -135,7 +135,7 @@ func setup(t *testing.T, maxStreams int) *world {
 		t.Fatal(err)
 	}
 	c := config.Config{Name: "T", SupabaseURL: "https://x.supabase.co", SupabaseAnonKey: "anon", MaxStreams: maxStreams}
-	w := &world{t: t, s: s, dir: dir, srv: httptest.NewServer(New(c, s, auth.New(c.SupabaseURL, secret), root)), admin: id(1)}
+	w := &world{t: t, s: s, dir: dir, srv: httptest.NewServer(New(c, s, auth.New(c.SupabaseURL, secret), root, nil)), admin: id(1)}
 	t.Cleanup(w.srv.Close)
 	return w
 }

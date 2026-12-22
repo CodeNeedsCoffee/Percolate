@@ -1,0 +1,200 @@
+package httpapi
+
+import (
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
+)
+
+// throttle allows a few attempts per key, for codes that could be guessed.
+type throttle struct {
+	mu sync.Mutex
+	m  map[string][]time.Time
+}
+
+func (t *throttle) allow(key string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	cut := time.Now().Add(-10 * time.Minute)
+	for k, times := range t.m {
+		if len(times) == 0 || times[len(times)-1].Before(cut) {
+			delete(t.m, k)
+		}
+	}
+	recent := t.m[key][:0]
+	for _, at := range t.m[key] {
+		if at.After(cut) {
+			recent = append(recent, at)
+		}
+	}
+	if len(recent) >= 10 {
+		t.m[key] = recent
+		return false
+	}
+	t.m[key] = append(recent, time.Now())
+	return true
+}
+
+func tooMany(w http.ResponseWriter) {
+	writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts; wait ten minutes"})
+}
+
+func unavailable(w http.ResponseWriter) {
+	writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "this server isn't set up for that"})
+}
+
+// pair signs a child's device in with the code their guardian showed them.
+func (a *api) pair(w http.ResponseWriter, r *http.Request) {
+	if a.accounts == nil {
+		unavailable(w)
+		return
+	}
+	host, _, _ := strings.Cut(r.RemoteAddr, ":")
+	if !a.throttle.allow("pair:" + host) {
+		tooMany(w)
+		return
+	}
+	var in struct{ Code string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	child, err := a.store.RedeemPairing(r.Context(), in.Code)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	token, err := a.accounts.SignInToken(r.Context(), child)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token_hash": token, "type": "magiclink"})
+}
+
+// recover removes a lost second factor using one of the recovery codes.
+func (a *api) recoverFactor(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if a.accounts == nil {
+		unavailable(w)
+		return
+	}
+	if !a.throttle.allow("recover:" + u.ID) {
+		tooMany(w)
+		return
+	}
+	var in struct{ Code string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	// look first, so a code isn't spent when the sign-in service can't be reached
+	factors, err := a.accounts.Factors(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := a.store.UseRecoveryCode(r.Context(), u.ID, in.Code); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := a.accounts.RemoveFactors(r.Context(), u.ID, factors); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "second factor removed; set it up again"})
+}
+
+// admin lets only admins who used a second factor through. The database decides.
+func (a *api) admin(h func(http.ResponseWriter, *http.Request, auth.User)) http.HandlerFunc {
+	return a.signedIn(func(w http.ResponseWriter, r *http.Request, u auth.User) {
+		if err := a.store.RequireAdmin(r.Context(), u); err != nil {
+			writeError(w, err)
+			return
+		}
+		h(w, r, u)
+	})
+}
+
+func (a *api) createChild(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	if a.accounts == nil {
+		unavailable(w)
+		return
+	}
+	var in struct {
+		Username string `json:"username"`
+		Name     string `json:"display_name"`
+		Guardian string `json:"guardian_id"`
+		MaxAge   int    `json:"max_age"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	child, err := a.accounts.CreateChild(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := a.store.AddChild(r.Context(), child, in.Username, in.Name, in.Guardian, in.MaxAge); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"id": child})
+}
+
+func (a *api) overview(w http.ResponseWriter, r *http.Request, u auth.User) {
+	o, err := a.store.Overview(r.Context(), u)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	active, limit := a.limit.Active()
+	o["streams"] = map[string]int{"active": active, "limit": limit}
+	if total, free, ok := diskSpace(a.library.Name()); ok {
+		o["disk"] = map[string]uint64{"total_bytes": total, "free_bytes": free}
+	}
+	writeJSON(w, http.StatusOK, o)
+}
+
+func (a *api) queueJob(w http.ResponseWriter, r *http.Request, u auth.User) {
+	var in struct{ Kind string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Kind != "scan" && in.Kind != "backup" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "only scan and backup can be started here"})
+		return
+	}
+	if err := a.store.QueueJob(r.Context(), in.Kind, u.ID); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+}
+
+func (a *api) cover(w http.ResponseWriter, r *http.Request, u auth.User) {
+	_, files, err := a.store.BookFiles(r.Context(), u, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	for _, f := range files {
+		if f.Kind != "cover" {
+			continue
+		}
+		file, err := a.library.Open(f.Key)
+		if err != nil {
+			break
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			break
+		}
+		w.Header().Set("Content-Type", f.Mime)
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		http.ServeContent(w, r, "", info.ModTime(), file)
+		return
+	}
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no cover"})
+}

@@ -81,3 +81,16 @@ func (l *Limiter) evict(user string) bool {
 	delete(l.on, oldest)
 	return true
 }
+
+// Active is how many streams are counted now, and the limit.
+func (l *Limiter) Active() (int, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, e := range l.on {
+		if e.open > 0 || l.now().Sub(e.seen) <= linger {
+			n++
+		}
+	}
+	return n, l.max
+}

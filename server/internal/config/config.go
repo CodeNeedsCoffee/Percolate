@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Config is everything a host can set.
@@ -18,6 +19,11 @@ type Config struct {
 	DatabaseURL     string
 	LibraryDir      string
 	MaxStreams      int
+	ServiceKey      string // optional: child accounts, pairing and recovery
+	AuthURL         string // the sign-in service; only differs from the usual address in local setups
+	BackupDir       string // optional
+	BackupKey       string
+	BackupHook      string
 }
 
 // Load reads settings through getenv, so tests need no real environment.
@@ -31,6 +37,11 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL:     getenv("DATABASE_URL"),
 		LibraryDir:      or(getenv("PERCOLATE_LIBRARY"), "/library"),
 		MaxStreams:      15,
+		ServiceKey:      getenv("SUPABASE_SERVICE_KEY"),
+		AuthURL:         or(getenv("SUPABASE_AUTH_URL"), strings.TrimRight(getenv("SUPABASE_URL"), "/")+"/auth/v1"),
+		BackupDir:       getenv("PERCOLATE_BACKUP_DIR"),
+		BackupKey:       getenv("PERCOLATE_BACKUP_KEY"),
+		BackupHook:      getenv("PERCOLATE_BACKUP_HOOK"),
 	}
 	var errs []error
 	if v := getenv("PERCOLATE_MAX_STREAMS"); v != "" {
@@ -48,6 +59,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is not set"))
+	}
+	if c.BackupDir != "" && len(c.BackupKey) < 20 {
+		errs = append(errs, errors.New("PERCOLATE_BACKUP_KEY must be at least 20 characters when backups are on"))
 	}
 	return c, errors.Join(errs...)
 }

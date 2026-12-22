@@ -22,7 +22,7 @@ podman run -d --replace --name "$auth" --network "$net" -p 127.0.0.1:9999:9999 \
   -e GOTRUE_API_HOST=0.0.0.0 -e PORT=9999 -e API_EXTERNAL_URL="$url" -e GOTRUE_SITE_URL="$url" \
   -e GOTRUE_JWT_SECRET="$jwt" -e GOTRUE_JWT_AUD=authenticated -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
   -e GOTRUE_JWT_ISSUER="$url/auth/v1" -e GOTRUE_JWT_EXP=3600 -e GOTRUE_MAILER_AUTOCONFIRM=true \
-  -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MFA_TOTP_ENROLL_ENABLED=true -e GOTRUE_MFA_TOTP_VERIFY_ENABLED=true \
+  -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_MFA_TOTP_ENROLL_ENABLED=true -e GOTRUE_MFA_TOTP_VERIFY_ENABLED=true \
   "$auth_image" >/dev/null
 for _ in $(seq 60); do curl -sf "$url/health" >/dev/null && break; sleep 1; done
 curl -sf "$url/health" >/dev/null || { podman logs --tail 20 "$auth"; exit 1; }
@@ -33,6 +33,8 @@ cat > .env <<ENV
 SUPABASE_URL=$url
 SUPABASE_ANON_KEY=local-anon
 SUPABASE_JWT_SECRET=$jwt
+SUPABASE_AUTH_URL=$url
+SUPABASE_SERVICE_KEY=$(python3 -c "import hmac,hashlib,base64,json,sys,time;b=lambda x:base64.urlsafe_b64encode(x).rstrip(b'=').decode();h=b(json.dumps({'alg':'HS256','typ':'JWT'}).encode())+'.'+b(json.dumps({'role':'service_role','aud':'authenticated','iss':sys.argv[2]+'/auth/v1','exp':int(time.time())+864000}).encode());print(h+'.'+b(hmac.new(sys.argv[1].encode(),h.encode(),hashlib.sha256).digest()))" "$jwt" "$url")
 DATABASE_URL=postgres://supabase_admin:$dbpass@localhost:54329/postgres
 ENV
 echo "up: $url, settings in .env"

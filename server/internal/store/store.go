@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -206,4 +207,92 @@ func (s *Store) Join(ctx context.Context, user, code, username, name string) (in
 		return "", translate(err)
 	}
 	return inviter, translate(tx.Commit(ctx))
+}
+
+// RequireAdmin fails unless the database counts this session as an admin's.
+func (s *Store) RequireAdmin(ctx context.Context, u auth.User) error {
+	return s.asUser(ctx, u, func(tx pgx.Tx) error {
+		var ok bool
+		if err := tx.QueryRow(ctx, `select private.is_staff() and private.mfa_ok()`).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotAllowed
+		}
+		return nil
+	})
+}
+
+// RedeemPairing uses up a child's pairing code.
+func (s *Store) RedeemPairing(ctx context.Context, code string) (child string, err error) {
+	err = s.pool.QueryRow(ctx, `select private.redeem_pairing($1)::text`, code).Scan(&child)
+	return child, translate(err)
+}
+
+// UseRecoveryCode uses up one of the user's recovery codes.
+func (s *Store) UseRecoveryCode(ctx context.Context, user, code string) error {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `select private.use_recovery_code($1, $2)`, user, code).Scan(&ok); err != nil {
+		return translate(err)
+	}
+	if !ok {
+		return ErrNotAllowed
+	}
+	return nil
+}
+
+// AddChild records a child's profile and limits.
+func (s *Store) AddChild(ctx context.Context, id, username, name, guardian string, maxAge int) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `insert into public.profiles (id, username, display_name) values ($1, $2, $3)`, id, username, name)
+	if err == nil {
+		_, err = tx.Exec(ctx, `insert into public.account_limits (user_id, guardian_id, max_age) values ($1, $2, $3)`, id, guardian, maxAge)
+	}
+	if err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23505" {
+			return ErrTaken
+		}
+		if errors.As(err, &pg) && (pg.Code == "23514" || pg.Code == "23503" || pg.Code == "22P02") {
+			return ErrInvalid
+		}
+		return translate(err)
+	}
+	return translate(tx.Commit(ctx))
+}
+
+// Overview is what the admin screen needs attention on.
+func (s *Store) Overview(ctx context.Context, u auth.User) (map[string]any, error) {
+	out := map[string]any{}
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `select jsonb_build_object(
+		'failed_jobs', (select count(*) from public.jobs where status = 'failed' and created_at > now() - interval '7 days'),
+		'duplicates', (select count(*) from (select sha256 from public.media_files where sha256 is not null group by sha256 having count(distinct storage_key) > 1) d),
+		'open_reports', (select count(*) from public.reports where resolved_at is null),
+		'books', (select count(*) from public.books where deleted_at is null),
+		'members', (select count(*) from public.profiles),
+		'last_backup', (select max(finished_at) from public.jobs where kind = 'backup' and status = 'done'),
+		'jobs', coalesce((select jsonb_agg(j) from (select kind, status, error, created_at, detail from public.jobs order by created_at desc limit 20) j), '[]'))`).Scan(&raw)
+	if err != nil {
+		return nil, translate(err)
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
+// QueueJob asks the worker to do something now.
+func (s *Store) QueueJob(ctx context.Context, kind, by string) error {
+	_, err := s.pool.Exec(ctx, `insert into public.jobs (kind, created_by) values ($1, $2)`, kind, by)
+	return translate(err)
+}
+
+// CreateAdmin gives an existing sign-in a profile and admin rights.
+func (s *Store) CreateAdmin(ctx context.Context, id, username, name string) error {
+	_, err := s.pool.Exec(ctx, `with p as (insert into public.profiles (id, username, display_name) values ($1, $2, $3)
+		on conflict (id) do update set id = excluded.id returning id)
+		insert into private.staff select id from p on conflict do nothing`, id, username, name)
+	return translate(err)
 }

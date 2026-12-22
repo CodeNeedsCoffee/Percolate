@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/accounts"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
@@ -22,20 +24,23 @@ const APIVersion = 1
 var Version = "dev"
 
 type api struct {
-	store   *store.Store
-	auth    *auth.Verifier
-	library *os.Root
-	limit   *streams.Limiter
-	links   links
-	busy    busy
+	store    *store.Store
+	auth     *auth.Verifier
+	library  *os.Root
+	limit    *streams.Limiter
+	links    links
+	busy     busy
+	accounts *accounts.Admin
+	throttle throttle
 }
 
 const osAppend = os.O_WRONLY | os.O_APPEND
 
 // New returns the handler for every route. Without a store only the public routes exist.
-func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root) http.Handler {
+func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, admin *accounts.Admin) http.Handler {
 	a := &api{store: s, auth: v, library: library, limit: streams.New(max(c.MaxStreams, 1)),
-		links: links{m: map[string]link{}}, busy: busy{m: map[string]bool{}}}
+		links: links{m: map[string]link{}}, busy: busy{m: map[string]bool{}},
+		accounts: admin, throttle: throttle{m: map[string][]time.Time{}}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -58,6 +63,12 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root) ht
 		mux.HandleFunc("POST /api/v1/uploads", a.signedIn(a.startUpload))
 		mux.HandleFunc("HEAD /api/v1/uploads/{id}", a.signedIn(a.uploadStatus))
 		mux.HandleFunc("PATCH /api/v1/uploads/{id}", a.signedIn(a.sendPart))
+		mux.HandleFunc("GET /api/v1/books/{id}/cover", a.signedIn(a.cover))
+		mux.HandleFunc("POST /api/v1/pair", a.pair)
+		mux.HandleFunc("POST /api/v1/recover", a.signedIn(a.recoverFactor))
+		mux.HandleFunc("GET /api/v1/admin/overview", a.admin(a.overview))
+		mux.HandleFunc("POST /api/v1/admin/jobs", a.admin(a.queueJob))
+		mux.HandleFunc("POST /api/v1/admin/children", a.admin(a.createChild))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})

@@ -85,4 +85,36 @@ status, *_ = call("GET", f"{API}/books/{book}/files", member_token)
 check(status == 404, "the old one-factor session is now locked out")
 status, *_ = call("GET", f"{API}/books/{book}/files", strong)
 check(status == 200, "the two-factor session works")
+# a lost second factor, recovered with a code
+status, raw, _ = call("POST", "http://localhost:9999/admin/users", env["SUPABASE_SERVICE_KEY"], {"email": "x-" + secrets.token_hex(4) + "@example.test"})
+check(status == 200, "the service key is accepted by the sign-in service")
+code = secrets.token_hex(6)
+sql(f"insert into private.recovery_codes (user_id, code_hash) values ('{member}', sha256(convert_to('{code}','utf8')))")
+status, *_ = call("POST", API + "/recover", member_token, {"code": "wrong"})
+check(status == 403, "a wrong recovery code is refused")
+status, raw, _ = call("POST", API + "/recover", member_token, {"code": code})
+check(status == 200, "a recovery code removes the lost factor")
+status, *_ = call("GET", f"{API}/books/{book}/files", member_token)
+check(status == 200, "and one-factor sign-in works again")
+
+# a child with no email, paired by the guardian
+def two_factor(token):
+    f = json.loads(call("POST", AUTH + "/factors", token, {"factor_type": "totp", "friendly_name": secrets.token_hex(3)})[1])
+    c = json.loads(call("POST", f"{AUTH}/factors/{f['id']}/challenge", token)[1])["id"]
+    return json.loads(call("POST", f"{AUTH}/factors/{f['id']}/verify", token, {"challenge_id": c, "code": totp(f["totp"]["secret"])})[1])["access_token"]
+status, *_ = call("GET", API + "/admin/overview", admin_token)
+check(status == 403, "admin screens need two-factor")
+boss = two_factor(admin_token)
+status, raw, _ = call("GET", API + "/admin/overview", boss)
+check(status == 200 and "streams" in json.loads(raw) and "disk" in json.loads(raw), "the admin overview loads")
+status, raw, _ = call("POST", API + "/admin/children", boss, {"username": "kid_" + secrets.token_hex(3), "display_name": "Kid", "guardian_id": admin, "max_age": 10})
+check(status == 201, "an admin adds a child")
+child = json.loads(raw)["id"]
+pair = sql(f"set request.jwt.claims = '{{\"sub\":\"{admin}\",\"aal\":\"aal2\"}}'; select public.create_pairing('{child}')").split("\n")[-1]
+status, raw, _ = call("POST", API + "/pair", None, {"code": pair})
+check(status == 200, "the pairing code is accepted once")
+status, raw2, _ = call("POST", AUTH + "/verify", body={"type": "magiclink", "token_hash": json.loads(raw)["token_hash"]})
+check(status == 200 and json.loads(raw2)["user"]["id"] == child, "and signs the device in as the child")
+status, *_ = call("POST", API + "/pair", None, {"code": pair})
+check(status == 403, "a used code is refused")
 print("PASS")
