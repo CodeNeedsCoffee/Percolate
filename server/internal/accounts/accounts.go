@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+var errGone = errors.New("the sign-in service has no such account")
+
 // Admin talks to the project's sign-in service.
 type Admin struct {
 	base, key string
@@ -50,6 +52,9 @@ func (a *Admin) do(ctx context.Context, method, path string, in, out any) error 
 		return err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return errGone
+	}
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("the sign-in service answered %d", res.StatusCode)
 	}
@@ -113,4 +118,14 @@ func (a *Admin) RemoveFactors(ctx context.Context, user string, ids []string) er
 		}
 	}
 	return nil
+}
+
+// Delete removes a sign-in account, which takes the person's data with it. One that is already
+// gone counts as done, so a deletion that stopped half way can be repeated.
+func (a *Admin) Delete(ctx context.Context, user string) error {
+	err := a.do(ctx, http.MethodDelete, "/admin/users/"+url.PathEscape(user), nil, nil)
+	if errors.Is(err, errGone) {
+		return nil
+	}
+	return err
 }

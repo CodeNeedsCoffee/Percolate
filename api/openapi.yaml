@@ -48,6 +48,12 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } }
   /invites/redeem:
     post: { security: [], x-status: planned, summary: Finish sign-up with an invite, responses: { "200": { description: Used } } }
+  /account:
+    delete:
+      summary: >-
+        Delete your account and the child accounts you look after. Send {"confirm": "DELETE"}.
+        400 without it, 403 for a child or a missing second factor, 409 for the only admin.
+      responses: { "200": { description: "accounts_deleted" } }
   /books/{id}/files:
     parameters: [{ $ref: "#/components/parameters/id" }]
     get: { x-status: planned, summary: A book's files, with whether access is owned or lent, responses: { "200": { description: Files } } }

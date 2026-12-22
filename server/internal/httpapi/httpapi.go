@@ -68,6 +68,7 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		mux.HandleFunc("PATCH /api/v1/uploads/{id}", a.signedIn(a.sendPart))
 		mux.HandleFunc("GET /api/v1/books/{id}/cover", a.signedIn(a.cover))
 		mux.HandleFunc("POST /api/v1/pair", a.pair)
+		mux.HandleFunc("DELETE /api/v1/account", a.signedIn(a.deleteAccount))
 		mux.HandleFunc("POST /api/v1/recover", a.signedIn(a.recoverFactor))
 		mux.HandleFunc("GET /api/v1/admin/overview", a.admin(a.overview))
 		mux.HandleFunc("POST /api/v1/admin/jobs", a.admin(a.queueJob))
@@ -141,6 +142,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status, message = http.StatusForbidden, "you're not allowed to do that"
 	case errors.Is(err, store.ErrFull):
 		status, message = http.StatusInsufficientStorage, "not enough storage left"
+	case errors.Is(err, store.ErrLastAdmin):
+		status, message = http.StatusConflict, "make someone else an admin first"
 	case errors.Is(err, store.ErrTaken):
 		status, message = http.StatusConflict, "that name is taken"
 	case errors.Is(err, store.ErrInvalid):

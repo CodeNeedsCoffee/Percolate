@@ -105,6 +105,34 @@ func (a *api) recoverFactor(w http.ResponseWriter, r *http.Request, u auth.User)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "second factor removed; set it up again"})
 }
 
+// deleteAccount removes the caller's account and the child accounts they look after.
+func (a *api) deleteAccount(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if a.accounts == nil {
+		unavailable(w)
+		return
+	}
+	var in struct{ Confirm string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Confirm != "DELETE" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `send "confirm": "DELETE" to delete this account`})
+		return
+	}
+	ids, err := a.store.AccountsToDelete(r.Context(), u)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	for _, id := range ids {
+		if err := a.accounts.Delete(r.Context(), id); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"accounts_deleted": len(ids)})
+}
+
 // admin lets only admins who used a second factor through. The database decides.
 func (a *api) admin(h func(http.ResponseWriter, *http.Request, auth.User)) http.HandlerFunc {
 	return a.signedIn(func(w http.ResponseWriter, r *http.Request, u auth.User) {

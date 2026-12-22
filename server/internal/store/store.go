@@ -21,6 +21,7 @@ var (
 	ErrNotFound   = errors.New("not found")
 	ErrFull       = errors.New("storage limit reached")
 	ErrTaken      = errors.New("already taken")
+	ErrLastAdmin  = errors.New("the only admin")
 	ErrInvalid    = errors.New("not a valid value")
 )
 
@@ -340,4 +341,44 @@ func (s *Store) CreateInvite(ctx context.Context, u auth.User) (code string, err
 		return tx.QueryRow(ctx, `select public.create_invite()`).Scan(&code)
 	})
 	return code, err
+}
+
+// AccountsToDelete says which accounts go when u deletes theirs: any children they look after,
+// then their own, in that order. A child cannot delete their own account, and the only admin
+// cannot leave the server without one.
+func (s *Store) AccountsToDelete(ctx context.Context, u auth.User) ([]string, error) {
+	err := s.asUser(ctx, u, func(tx pgx.Tx) error {
+		var ok bool
+		// someone never invited has no profile and nothing to protect
+		if err := tx.QueryRow(ctx, `select private.mfa_ok()
+			or not exists (select 1 from public.profiles where id = auth.uid())`).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotAllowed
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var child, lastAdmin bool
+	if err := s.pool.QueryRow(ctx, `select
+		exists (select 1 from public.account_limits where user_id = $1),
+		exists (select 1 from private.staff where user_id = $1)
+		  and not exists (select 1 from private.staff where user_id <> $1)`, u.ID).Scan(&child, &lastAdmin); err != nil {
+		return nil, err
+	}
+	if child {
+		return nil, ErrNotAllowed
+	}
+	if lastAdmin {
+		return nil, ErrLastAdmin
+	}
+	rows, err := s.pool.Query(ctx, `select user_id::text from public.account_limits where guardian_id = $1`, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return append(ids, u.ID), err
 }
