@@ -57,8 +57,30 @@ out: it has no HTTPS and doesn't start at boot.
 
 `scripts/deploy-remote.sh up <ssh host> <server url> <api url>` copies the whole stack to a Docker host.
 Point the first address at its port 8440 and the second at 8441 with a tunnel or reverse proxy on that host.
-No email is sent: read sign-in codes on the host's port 8442, for example through `ssh -L 8442:localhost:8442`.
+Until you set up email, none is sent: read sign-in codes on the host's port 8442, for example through
+`ssh -L 8442:localhost:8442`.
 Backups are encrypted with the `BACKUP_KEY` in the host's `.env`; keep a copy of it elsewhere.
+
+### Sending email
+
+Run one of these yourself, in a terminal. It asks for the account on the host, keeps it only in the host's
+`.env`, and restarts sign-in. After updating an older install, run `up` first.
+
+```
+scripts/deploy-remote.sh mail <ssh host> proton   # a Proton address on your own domain
+scripts/deploy-remote.sh mail <ssh host> other    # any SMTP server: port 587 (STARTTLS) or 465 (TLS)
+scripts/deploy-remote.sh mail <ssh host> off      # back to the codes page
+```
+
+For Proton you need a paid Proton Mail plan and an address on your own domain that is set up in Proton.
+[Make an SMTP token](https://proton.me/support/smtp-submission): in Proton Mail on the web, **Settings → All
+settings → IMAP/SMTP → SMTP tokens → Generate token**, name it, pick the address, and enter your Proton
+password there. The token is shown once; paste it when `mail` asks for it. Deleting it in Proton stops the
+server sending.
+
+With email on, the codes page shows nothing. Anyone who can reach your sign-in address can ask it to email
+a code to any address (at most 30 emails an hour), so keep an eye on the account. Proton is
+[not meant for bulk mail](https://proton.me/support/email-sending-limits).
 
 ## License
 

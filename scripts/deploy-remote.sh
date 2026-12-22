@@ -4,12 +4,13 @@
 #
 #   scripts/deploy-remote.sh up <host> <server url> <api url>
 #   scripts/deploy-remote.sh admin <host> <email> [name]
+#   scripts/deploy-remote.sh mail <host> [proton|other|off]   asks for the mail account; run it yourself
 #
 # The server url must reach port 8440 on the host and the api url port 8441. Settings and secrets
 # stay in a folder on the host: PERCOLATE_REMOTE_DIR, default /DATA/AppData/percolate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cmd=${1:?usage: $0 up|admin <host> ...} host=${2:?host}
+cmd=${1:?usage: $0 up|admin|mail <host> ...} host=${2:?host}
 dir=${PERCOLATE_REMOTE_DIR:-/DATA/AppData/percolate}
 r() { ssh -o BatchMode=yes "$host" "$@"; }
 dc() { r "cd $dir && docker compose $*"; }
@@ -66,7 +67,8 @@ PY
   dc up -d
   for _ in $(seq 180); do r "curl -sf http://127.0.0.1:8440/api/v1/server" >/dev/null && break; sleep 2; done
   r "curl -sf http://127.0.0.1:8440/api/v1/server" >/dev/null || { dc logs --tail 20 server; exit 1; }
-  dc restart rest # so it sees the tables the server just made
+  # rest: so it sees the tables the server just made. gateway: so it runs the file just copied
+  dc restart rest gateway
   dc ps
 }
 
@@ -77,9 +79,17 @@ admin() {
   dc exec -T server percolate create-admin "$id" "admin_${id:0:6}" "'$name'"
 }
 
+mail() {
+  r "grep -q SMTP_HOST $dir/compose.yaml" || { echo "Run '$0 up' once first: the host's setup predates email." >&2; exit 1; }
+  r "cat > $dir/mail-setup.sh" < scripts/mail-setup.sh
+  # a terminal on the host, so the password is typed there and never passes through this machine's files
+  ssh -t "$host" "bash $dir/mail-setup.sh ${1:-proton}"
+}
+
 shift 2
 case $cmd in
   up) up "$@" ;;
   admin) admin "$@" ;;
-  *) echo "usage: $0 up|admin <host> ..." >&2; exit 2 ;;
+  mail) case ${1:-proton} in proton|other|off) mail "${1:-proton}" ;; *) echo "mail: proton, other or off" >&2; exit 2 ;; esac ;;
+  *) echo "usage: $0 up|admin|mail <host> ..." >&2; exit 2 ;;
 esac
