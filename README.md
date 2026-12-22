@@ -39,6 +39,20 @@ backups; keep the key somewhere safe, since backups can't be read without it).
 **Moving from Audiobookshelf:** `percolate import <folder> <your user id>` copies a library without changing
 it, and `percolate import-progress <your user id> --dry-run` shows what listening progress would come across.
 
+## Try it on one machine
+
+No Supabase account needed. With podman installed:
+
+```
+scripts/run-local.sh up
+scripts/run-local.sh admin you@example.test
+scripts/run-local.sh add /path/to/Author/Book/folders you@example.test
+```
+
+The admin page is at `http://localhost:8440/admin/`. Sign-in emails are not sent; their codes appear at
+`http://localhost:8442`. `down` stops it and keeps your data, `reset` deletes it. This is for trying things
+out: it has no HTTPS and doesn't start at boot.
+
 ## License
 
 [AGPL-3.0](LICENSE)
