@@ -108,7 +108,9 @@ func (c *Client) Send(ctx context.Context, device string, m Message) error {
 		return err
 	}
 	body, err := json.Marshal(map[string]any{"message": map[string]any{
-		"token": device, "notification": map[string]string{"title": m.Title, "body": m.Body}, "data": m.Data}})
+		"token": device, "notification": map[string]string{"title": m.Title, "body": m.Body}, "data": m.Data,
+		// iPhones stay silent unless a sound is asked for
+		"apns": map[string]any{"payload": map[string]any{"aps": map[string]string{"sound": "default"}}}}})
 	if err != nil {
 		return err
 	}

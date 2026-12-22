@@ -80,6 +80,7 @@ async function send(): Promise<number> {
           token,
           notification: { title: "Percolate", body: "Your server has stopped answering" },
           data: { event: "server.down" },
+          apns: { payload: { aps: { sound: "default" } } },
         },
       }),
     });
