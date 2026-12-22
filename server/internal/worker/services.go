@@ -43,5 +43,5 @@ func (w *Worker) upkeep(ctx context.Context) error {
 	if err := w.fingerprint(ctx); err != nil {
 		return err
 	}
-	return w.nightly(ctx, time.Now())
+	return w.nightly(ctx)
 }

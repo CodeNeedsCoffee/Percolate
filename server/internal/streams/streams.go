@@ -4,6 +4,7 @@ package streams
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -16,6 +17,7 @@ type key struct{ user, file string }
 type entry struct {
 	started, seen time.Time
 	open          int
+	bytes         int64
 	cancels       map[*context.CancelFunc]struct{}
 }
 
@@ -80,6 +82,44 @@ func (l *Limiter) evict(user string) bool {
 	}
 	delete(l.on, oldest)
 	return true
+}
+
+// Sent counts bytes delivered to a stream.
+func (l *Limiter) Sent(user, file string, n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e := l.on[key{user, file}]; e != nil {
+		e.bytes += int64(n)
+		e.seen = l.now()
+	}
+}
+
+// SetMax changes the limit; streams already playing carry on.
+func (l *Limiter) SetMax(n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.max = n
+}
+
+// Stream is one stream being counted. It deliberately says nothing about the book.
+type Stream struct {
+	User    string    `json:"user_id"`
+	Started time.Time `json:"started_at"`
+	Bytes   int64     `json:"bytes"`
+}
+
+// List returns the streams counted now, oldest first.
+func (l *Limiter) List() []Stream {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := []Stream{}
+	for k, e := range l.on {
+		if e.open > 0 || l.now().Sub(e.seen) <= linger {
+			out = append(out, Stream{k.user, e.started, e.bytes})
+		}
+	}
+	slices.SortFunc(out, func(a, b Stream) int { return a.Started.Compare(b.Started) })
+	return out
 }
 
 // Active is how many streams are counted now, and the limit.

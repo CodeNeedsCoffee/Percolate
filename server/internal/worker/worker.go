@@ -40,12 +40,16 @@ type Worker struct {
 	KindleMaxMB int
 	Push        *push.Client // nil turns push off
 	Plugins     Plugins
-	NightHour   int
 
 	converting sync.Mutex
 }
 
 const keepDatabaseCopies = 30
+
+// lastNight is the latest time the nightly hour chosen on the admin page (UTC) went by.
+const lastNight = `(select t - case when t > now() then interval '1 day' else interval '0' end from (
+	select date_trunc('day', now() at time zone 'utc') at time zone 'utc' + make_interval(hours =>
+		coalesce((select (value #>> '{}')::int from public.server_settings where key = 'nightly_hour'), 3)) as t) x)`
 
 // Run works until the context ends.
 func (w *Worker) Run(ctx context.Context) {
@@ -72,12 +76,12 @@ func (w *Worker) Once(ctx context.Context) error {
 	}
 	if w.BackupDir != "" {
 		if _, err := w.DB.Exec(ctx, `insert into public.jobs (kind) select 'backup'
-			where not exists (select 1 from public.jobs where kind = 'backup' and created_at > now() - interval '24 hours')`); err != nil {
+			where not exists (select 1 from public.jobs where kind = 'backup' and created_at >= `+lastNight+`)`); err != nil {
 			return err
 		}
 	}
 	if _, err := w.DB.Exec(ctx, `insert into public.jobs (kind) select 'scan'
-		where not exists (select 1 from public.jobs where kind = 'scan' and created_at > now() - interval '24 hours')`); err != nil {
+		where not exists (select 1 from public.jobs where kind = 'scan' and created_at >= `+lastNight+`)`); err != nil {
 		return err
 	}
 	if err := w.upkeep(ctx); err != nil {

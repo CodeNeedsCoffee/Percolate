@@ -429,10 +429,48 @@ func (s *Store) AccountsToDelete(ctx context.Context, u auth.User) ([]string, er
 	if lastAdmin {
 		return nil, ErrLastAdmin
 	}
-	rows, err := s.pool.Query(ctx, `select user_id::text from public.account_limits where guardian_id = $1`, u.ID)
+	return s.withChildren(ctx, u.ID)
+}
+
+func (s *Store) withChildren(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `select user_id::text from public.account_limits where guardian_id = $1`, id)
 	if err != nil {
 		return nil, err
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	return append(ids, u.ID), err
+	return append(ids, id), err
+}
+
+// MemberAccounts is what goes when an admin removes a member: the children they look after,
+// then the member. An admin has to stop being one first.
+func (s *Store) MemberAccounts(ctx context.Context, id string) ([]string, error) {
+	var found, admin bool
+	if err := s.pool.QueryRow(ctx, `select
+		exists (select 1 from public.profiles where id = $1),
+		exists (select 1 from private.staff where user_id = $1)`, id).Scan(&found, &admin); err != nil {
+		return nil, translate(err)
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	if admin {
+		return nil, ErrNotAllowed
+	}
+	return s.withChildren(ctx, id)
+}
+
+// Note writes an admin's action to the audit log.
+func (s *Store) Note(ctx context.Context, u auth.User, action, subject string) error {
+	return s.asUser(ctx, u, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `select public.admin_note($1, $2)`, action, subject)
+		return err
+	})
+}
+
+// Settings returns the stream limit and server name chosen on the admin page.
+func (s *Store) Settings(ctx context.Context) (maxStreams int, name string, err error) {
+	err = s.pool.QueryRow(ctx, `select
+		coalesce((select (value #>> '{}')::int from public.server_settings where key = 'max_streams'), 0),
+		coalesce((select value #>> '{}' from public.server_settings where key = 'server_name'), '')`).Scan(&maxStreams, &name)
+	return maxStreams, name, translate(err)
 }

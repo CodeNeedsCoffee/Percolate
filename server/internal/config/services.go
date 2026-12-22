@@ -16,7 +16,6 @@ type Services struct {
 	Contact           string // given to Open Library so they can reach the host; optional
 	LookupOff         bool
 	UpdateRepo        string // "owner/name" on GitHub; empty turns the update check off
-	NightHour         int    // hour of the day, server time, when nightly conversion runs
 }
 
 // SMTP is the mail account books are sent from.
@@ -57,7 +56,6 @@ func loadServices(getenv func(string) string) (Services, []error) {
 		Contact:           getenv("PERCOLATE_CONTACT"),
 		LookupOff:         getenv("PERCOLATE_LOOKUP") == "off",
 		UpdateRepo:        or(getenv("PERCOLATE_UPDATE_REPO"), upstream),
-		NightHour:         number("PERCOLATE_NIGHT_HOUR", 3, 0, 23),
 	}
 	if getenv("PERCOLATE_UPDATE_CHECK") == "off" {
 		s.UpdateRepo = ""

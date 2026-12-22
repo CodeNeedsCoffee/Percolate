@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -133,14 +132,11 @@ func (w *Worker) convertAll(ctx context.Context) (map[string]any, error) {
 	return detail, nil
 }
 
-// nightly queues the work that belongs in the quiet hours.
-func (w *Worker) nightly(ctx context.Context, now time.Time) error {
-	if now.Hour() != w.NightHour {
-		return nil
-	}
+// nightly queues conversion for the hour the admin page chose for night work.
+func (w *Worker) nightly(ctx context.Context) error {
 	_, err := w.DB.Exec(ctx, `insert into public.jobs (kind) select 'convert'
 		where exists (select 1 from public.media_files where mime_type = $1 and convert_error is null)
-		and not exists (select 1 from public.jobs where kind = 'convert' and created_at > now() - interval '20 hours')`, cbrMime)
+		and not exists (select 1 from public.jobs where kind = 'convert' and created_at >= `+lastNight+`)`, cbrMime)
 	return err
 }
 

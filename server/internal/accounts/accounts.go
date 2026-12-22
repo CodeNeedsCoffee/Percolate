@@ -19,6 +19,9 @@ import (
 
 var errGone = errors.New("the sign-in service has no such account")
 
+// ErrNoEmail means there is nowhere to send a sign-in code.
+var ErrNoEmail = errors.New("this account has no email address")
+
 // Admin talks to the project's sign-in service.
 type Admin struct {
 	base, key string
@@ -93,6 +96,18 @@ func (a *Admin) SignInToken(ctx context.Context, user string) (string, error) {
 		err = errors.New("no sign-in token was made")
 	}
 	return link.Hash, err
+}
+
+// SendSignIn emails the member their own sign-in code. A child's account has no email.
+func (a *Admin) SendSignIn(ctx context.Context, user string) error {
+	var u struct{ Email string }
+	if err := a.do(ctx, http.MethodGet, "/admin/users/"+url.PathEscape(user), nil, &u); err != nil {
+		return err
+	}
+	if u.Email == "" || strings.HasSuffix(u.Email, "@children.invalid") {
+		return ErrNoEmail
+	}
+	return a.do(ctx, http.MethodPost, "/otp", map[string]any{"email": u.Email, "create_user": false}, nil)
 }
 
 // Factors lists the ids of a user's second factors.

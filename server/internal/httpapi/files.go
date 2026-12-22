@@ -85,6 +85,7 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	a.applySettings()
 	ctx, done, ok := a.limit.Start(r.Context(), l.user.ID, f.ID)
 	if !ok {
 		w.Header().Set("Retry-After", "30")
@@ -105,13 +106,14 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", f.Mime)
 	w.Header().Set("Cache-Control", "private, no-store")
-	http.ServeContent(&stoppable{w, ctx.Done()}, r, "", info.ModTime(), file)
+	http.ServeContent(&stoppable{w, ctx.Done(), func(n int) { a.limit.Sent(l.user.ID, f.ID, n) }}, r, "", info.ModTime(), file)
 }
 
 // stoppable ends a response when the limiter takes its place away.
 type stoppable struct {
 	http.ResponseWriter
 	stop <-chan struct{}
+	sent func(int)
 }
 
 func (s *stoppable) Write(p []byte) (int, error) {
@@ -119,6 +121,8 @@ func (s *stoppable) Write(p []byte) (int, error) {
 	case <-s.stop:
 		return 0, http.ErrAbortHandler
 	default:
-		return s.ResponseWriter.Write(p)
+		n, err := s.ResponseWriter.Write(p)
+		s.sent(n)
+		return n, err
 	}
 }
