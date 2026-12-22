@@ -45,6 +45,13 @@ select set_config('test.tandem', start_tandem('20000000-0000-0000-0000-000000000
 select set_config('test.jam', start_jam('20000000-0000-0000-0000-00000000000a')::text, false);
 select invite_to_jam(current_setting('test.jam')::uuid, '00000000-0000-0000-0000-00000000000b');
 select pg_temp.check((select count(*) from notifications where event in ('jam.invite','tandem.invite')) = 0, 'the sender gets no notice of their own invitation');
+insert into listening_sessions (id, user_id, book_id, started_at, listened_ms)
+  values ('50000000-0000-0000-0000-000000000001', auth.uid(), '20000000-0000-0000-0000-00000000000a', '2030-01-02T03:00:00Z', 120000);
+select pg_temp.check(my_stats(2030) -> 'days' = '["2030-01-02"]' and (my_stats(2030) ->> 'year_ms')::int = 120000, 'my own listening is counted');
+select pg_temp.check(my_stats(2030, -300) -> 'days' = '["2030-01-01"]', 'days follow the time zone');
+select pg_temp.login('c');
+select pg_temp.check((my_stats(2030) ->> 'total_ms')::int = 0, 'nobody else''s listening is counted');
+select pg_temp.login('a');
 select pg_temp.check((select count(*) from notifications where event = 'friend.accepted') = 1, 'accepting a friend tells the asker');
 select pg_temp.login('b');
 select pg_temp.check((select count(*) from notifications where event in ('friend.request','jam.invite','tandem.invite')) = 3, 'the invited person is told');
