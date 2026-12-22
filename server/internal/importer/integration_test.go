@@ -75,10 +75,15 @@ func TestImportTwice(t *testing.T) {
 	if missing != 0 {
 		t.Fatalf("%d files not copied", missing)
 	}
-	// a new book appears before switch day
+	// a new book appears before switch day, plus one that shares only a first track with an
+	// imported book, and an exact copy of that book in another folder
 	src["Audio/Bo/Two/two.m4b"] = file("two")
+	src["Audio/Ann/Intro/1.mp3"] = file("one-audio-1")
+	src["Audio/Ann/Intro/2.mp3"] = file("different")
+	src["Audio/Ann/Copy/1.mp3"] = file("one-audio-1")
+	src["Audio/Ann/Copy/2.mp3"] = file("one-audio-2")
 	second, err := Run(ctx, db, src, library, owner)
-	if err != nil || second.Added != 1 || second.Skipped != 2 {
+	if err != nil || second.Added != 2 || second.Skipped != 3 {
 		t.Fatalf("second run: %+v %v", second, err)
 	}
 }

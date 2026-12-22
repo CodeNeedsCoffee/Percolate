@@ -91,10 +91,20 @@ func one(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 		if err != nil {
 			return added, err
 		}
-		var existing string
-		err = db.QueryRow(ctx, `select b.work_id::text from public.books b join public.media_files m on m.book_id = b.id
-			where b.owner_id = $1 and m.sha256 = $2 and b.work_id is not null limit 1`, owner, files[0].sum).Scan(&existing)
+		// skipped only when a book already holds exactly these files; sharing one track isn't enough
+		sums := make([][]byte, len(files))
+		for i, f := range files {
+			sums[i] = f.sum
+		}
+		var book, existing string
+		err = db.QueryRow(ctx, `select b.id::text, coalesce(b.work_id::text, '') from public.books b
+			join public.media_files m on m.book_id = b.id and m.kind = $2::public.file_kind
+			where b.owner_id = $1 group by b.id having array_agg(m.sha256 order by m.ordinal) = $3::bytea[] limit 1`,
+			owner, set.kind, sums).Scan(&book, &existing)
 		if err == nil {
+			if _, err := db.Exec(ctx, `insert into private.import_sources values ($1, $2) on conflict do nothing`, book, it.Key); err != nil {
+				return added, err
+			}
 			work = existing
 			continue
 		}
