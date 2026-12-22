@@ -4,10 +4,10 @@
 # Usage: scripts/local-supabase.sh [up|down]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-net=percolate-local db=percolate-localdb auth=percolate-localauth
+net=percolate-local db=percolate-localdb auth=percolate-localauth rest=percolate-localrest
 auth_image=docker.io/supabase/gotrue:v2.180.0
 url=http://localhost:9999
-if [ "${1:-up}" = down ]; then podman rm -f "$auth" "$db" >/dev/null 2>&1 || true; podman network rm "$net" >/dev/null 2>&1 || true; exit 0; fi
+if [ "${1:-up}" = down ]; then podman rm -f "$rest" "$auth" "$db" >/dev/null 2>&1 || true; podman network rm "$net" >/dev/null 2>&1 || true; exit 0; fi
 rand() { head -c 32 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 40; }
 dbpass=$(rand) jwt=$(rand)
 podman network exists "$net" || podman network create "$net" >/dev/null
@@ -27,6 +27,11 @@ podman run -d --replace --name "$auth" --network "$net" -p 127.0.0.1:9999:9999 \
 for _ in $(seq 60); do curl -sf "$url/health" >/dev/null && break; sleep 1; done
 curl -sf "$url/health" >/dev/null || { podman logs --tail 20 "$auth"; exit 1; }
 # the server applies the database changes itself when it starts
+# the data API (PostgREST), so the queries apps make can be tried too
+sql -c "alter role authenticator with password '$dbpass'" >/dev/null
+podman run -d --replace --name "$rest" --network "$net" -p 127.0.0.1:3000:3000 \
+  -e PGRST_DB_URI="postgres://authenticator:$dbpass@$db:5432/postgres" -e PGRST_DB_SCHEMAS=public \
+  -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$jwt" docker.io/postgrest/postgrest:v13.0.4 >/dev/null
 umask 077
 cat > .env <<ENV
 # Local development only. Made by scripts/local-supabase.sh; safe to delete.

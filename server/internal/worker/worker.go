@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,7 +91,50 @@ func (w *Worker) Once(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := w.measure(ctx); err != nil {
+		return err
+	}
 	return w.removeFiles(ctx)
+}
+
+// measure reads the length of audio files that don't have one yet, which apps need to resume
+// a book made of several files. It does nothing when ffprobe isn't installed.
+func (w *Worker) measure(ctx context.Context) error {
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		return nil
+	}
+	rows, err := w.DB.Query(ctx, `select id::text, storage_key from public.media_files
+		where kind = 'audio' and duration_ms is null limit 100`)
+	if err != nil {
+		return err
+	}
+	type f struct{ id, key string }
+	files, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (f, error) {
+		var v f
+		return v, r.Scan(&v.id, &v.key)
+	})
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		var ms int64 // stays 0 for unreadable files, so they aren't retried forever
+		if src, err := w.Library.Open(file.key); err == nil {
+			cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "/proc/self/fd/3")
+			cmd.ExtraFiles = []*os.File{src} // ffprobe reads only the file we opened inside the library
+			out, err := cmd.Output()
+			src.Close()
+			if seconds, perr := strconv.ParseFloat(strings.TrimSpace(string(out)), 64); err == nil && perr == nil && seconds > 0 {
+				ms = int64(seconds * 1000)
+			}
+		}
+		if _, err := w.DB.Exec(ctx, `update public.media_files set duration_ms = $2 where id = $1`, file.id, ms); err != nil {
+			return err
+		}
+	}
+	_, err = w.DB.Exec(ctx, `update public.books b set duration_ms = d.total from (
+		select book_id, sum(duration_ms) total from public.media_files where kind = 'audio'
+		group by book_id having bool_and(duration_ms > 0)) d where b.id = d.book_id and b.duration_ms is null`)
+	return err
 }
 
 func (w *Worker) job(ctx context.Context, kind string) (map[string]any, error) {

@@ -80,20 +80,21 @@ func translate(err error) error {
 
 // File is one stored file of a book.
 type File struct {
-	ID      string `json:"id"`
-	BookID  string `json:"-"`
-	Kind    string `json:"kind"`
-	Ordinal int    `json:"ordinal"`
-	Mime    string `json:"mime_type"`
-	Size    int64  `json:"size_bytes"`
-	Key     string `json:"-"`
+	ID       string `json:"id"`
+	BookID   string `json:"-"`
+	Kind     string `json:"kind"`
+	Ordinal  int    `json:"ordinal"`
+	Mime     string `json:"mime_type"`
+	Size     int64  `json:"size_bytes"`
+	Duration int64  `json:"duration_ms"`
+	Key      string `json:"-"`
 }
 
-const fileColumns = `id::text, book_id::text, kind::text, ordinal, mime_type, size_bytes, storage_key`
+const fileColumns = `id::text, book_id::text, kind::text, ordinal, mime_type, size_bytes, storage_key, coalesce(duration_ms, 0)`
 
 func scanFile(row pgx.CollectableRow) (File, error) {
 	var f File
-	err := row.Scan(&f.ID, &f.BookID, &f.Kind, &f.Ordinal, &f.Mime, &f.Size, &f.Key)
+	err := row.Scan(&f.ID, &f.BookID, &f.Kind, &f.Ordinal, &f.Mime, &f.Size, &f.Key, &f.Duration)
 	return f, err
 }
 

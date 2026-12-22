@@ -71,6 +71,19 @@ check(status == 200 and raw == content, "the uploaded file streams back unchange
 status, *_ = call("GET", f"{API}/books/{book}/files", admin_token)
 check(status == 404, "the admin cannot read a member's private book")
 
+# the exact data queries the apps make, through the data API
+REST = "http://localhost:3000"
+sql("notify pgrst, 'reload schema'"); time.sleep(3)
+status, raw, _ = call("GET", REST + "/books?select=id,title,duration_ms,book_people(role,people(name))&deleted_at=is.null&order=title", member_token)
+check(status == 200 and [b["title"] for b in json.loads(raw)] == ["Real"], "the library query returns the member's book")
+status, raw, _ = call("POST", REST + "/rpc/save_progress", member_token, {"p_book": book, "p_medium": "audio", "p_percent": 25,
+                      "p_recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "p_position_ms": 5000})
+check(status == 200 and json.loads(raw) is True, "progress saves through the data API")
+status, raw, _ = call("GET", f"{REST}/progress?select=book_id,position_ms,percent&medium=eq.audio&user_id=eq.{member}", member_token)
+check(status == 200 and json.loads(raw)[0]["position_ms"] == 5000, "and reads back")
+status, raw, _ = call("GET", REST + "/books?select=id", None)
+check(status in (401, 403) or json.loads(raw) == [], "signed-out callers get nothing")
+
 # two-factor, through the real service
 status, raw, _ = call("POST", AUTH + "/factors", member_token, {"factor_type": "totp", "friendly_name": "t"})
 check(status == 200, "a second factor can be added")
