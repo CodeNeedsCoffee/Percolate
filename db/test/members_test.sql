@@ -158,3 +158,14 @@ set role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0001-0000000000ff","aal":"aal2","role":"authenticated"}', false);
 select pg_temp.denied($q$insert into profiles (id, username, display_name) values (auth.uid(), 'sneaky', 'x')$q$, 'nobody makes their own profile');
 select pg_temp.check((select count(*) from profiles) = 0 and (select count(*) from works) = 0 and (select count(*) from books) = 0, 'an uninvited account sees nothing');
+
+-- ---------- storage defaults (019) ----------
+reset role;
+select pg_temp.check(private.storage_limit(pg_temp.uid('a')) > 1099511627776, 'an admin is not capped');
+select pg_temp.check(private.storage_limit(pg_temp.uid('c')) = 10737418240, 'a member gets the default');
+update server_settings set value = '1000' where key = 'default_storage_bytes';
+select pg_temp.check(private.storage_limit(pg_temp.uid('c')) = 1000, 'the admin can change the default');
+update server_settings set value = '10737418240' where key = 'default_storage_bytes';
+insert into storage_limits values (pg_temp.uid('a'), 5);
+select pg_temp.check(private.storage_limit(pg_temp.uid('a')) = 5, 'a set limit applies to admins too');
+delete from storage_limits where user_id = pg_temp.uid('a');

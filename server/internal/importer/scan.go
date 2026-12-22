@@ -35,7 +35,8 @@ type Details struct {
 
 // Item is one book found on disk.
 type Item struct {
-	Dir     string // relative to the source; "." for a loose file
+	Dir     string // folder, relative to the source
+	Key     string // what identifies the book: its folder, or the file itself when loose
 	Audio   []string
 	Ebooks  []string // the one to read first
 	Cover   string
@@ -82,7 +83,7 @@ func Scan(src fs.FS) ([]Item, error) {
 		}
 		it := items[key]
 		if it == nil {
-			it = &Item{Dir: dir}
+			it = &Item{Dir: dir, Key: key}
 			items[key] = it
 		}
 		if audioExt[ext] {

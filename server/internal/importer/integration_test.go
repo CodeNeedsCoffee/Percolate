@@ -4,6 +4,9 @@ package importer
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"testing/fstest"
@@ -77,5 +80,79 @@ func TestImportTwice(t *testing.T) {
 	second, err := Run(ctx, db, src, library, owner)
 	if err != nil || second.Added != 1 || second.Skipped != 2 {
 		t.Fatalf("second run: %+v %v", second, err)
+	}
+}
+
+func TestProgressFromAudiobookshelf(t *testing.T) {
+	url := os.Getenv("PERCOLATE_TEST_DATABASE")
+	if url == "" {
+		t.Skip("no test database")
+	}
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	owner := "00000000-0000-0000-0003-000000000002"
+	for _, q := range []string{
+		`insert into auth.users (id) values ($1) on conflict do nothing`,
+		`insert into public.profiles (id, username, display_name) values ($1, 'mover_t', 'M') on conflict do nothing`,
+		`insert into private.staff values ($1) on conflict do nothing`,
+	} {
+		if _, err := db.Exec(ctx, q, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	library, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := fstest.MapFS{
+		"Audio/Zed/Moved/1.mp3":  file("moved-audio"),
+		"Books/Zed/Moved/m.epub": file("moved-epub"),
+	}
+	if res, err := Run(ctx, db, src, library, owner); err != nil || res.Added != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	answers := map[string]string{
+		"/api/libraries":                `{"libraries":[{"id":"l1","mediaType":"book"}]}`,
+		"/api/libraries/l1/items":       `{"results":[{"id":"a","path":"/audiobooks/Audio/Zed/Moved"},{"id":"e","path":"/audiobooks/Books/Zed/Moved"},{"id":"gone","path":"/audiobooks/x"}]}`,
+		"/api/libraries/l1/collections": `{"results":[{"name":"Favourites","books":[{"id":"a"}]}]}`,
+		"/api/users":                    `{"users":[{"id":"u1","username":"Old Name"},{"id":"u2","username":"stranger"}]}`,
+		"/api/users/u1": `{"mediaProgress":[{"libraryItemId":"a","progress":0.5,"currentTime":30,"lastUpdate":2000},
+			{"libraryItemId":"e","ebookProgress":0.25,"ebookLocation":"cfi","lastUpdate":2000},{"libraryItemId":"gone","progress":1,"lastUpdate":1}],
+			"bookmarks":[{"libraryItemId":"a","title":"here","time":12}]}`,
+		"/api/users/u2":                    `{"mediaProgress":[{"libraryItemId":"a","currentTime":1,"lastUpdate":9}]}`,
+		"/api/users/u1/listening-sessions": `{"numPages":1,"sessions":[{"id":"11111111-1111-1111-1111-111111111111","libraryItemId":"a","timeListening":60,"startedAt":1000}]}`,
+		"/api/users/u2/listening-sessions": `{"numPages":0,"sessions":[]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer k" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, answers[r.URL.Path])
+	}))
+	defer srv.Close()
+	abs := ABS{URL: srv.URL, Token: "k"}
+	names := map[string]string{"Old Name": "mover_t"}
+	count := func() (n int) {
+		_ = db.QueryRow(ctx, `select (select count(*) from public.progress where user_id = $1)
+			+ (select count(*) from public.bookmarks where user_id = $1)
+			+ (select count(*) from public.listening_sessions where user_id = $1)`, owner).Scan(&n)
+		return n
+	}
+	dry, err := Progress(ctx, db, abs, owner, names, true)
+	if err != nil || dry.ProgressFound != 3 || dry.Progress != 4 || dry.UsersMatched != 1 || len(dry.UnmatchedUsers) != 1 || count() != 0 {
+		t.Fatalf("dry run: %+v %v, rows %d", dry, err, count())
+	}
+	real, err := Progress(ctx, db, abs, owner, names, false)
+	if err != nil || real.Written != 4 || count() != 4 || real.CollectionBooks != 1 {
+		t.Fatalf("run: %+v %v, rows %d", real, err, count())
+	}
+	again, err := Progress(ctx, db, abs, owner, names, false)
+	if err != nil || again.Written != 0 || count() != 4 {
+		t.Fatalf("second run: %+v %v", again, err)
 	}
 }

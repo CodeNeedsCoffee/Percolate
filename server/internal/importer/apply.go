@@ -281,6 +281,9 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 	if err := library.WriteFile(dir+"/metadata.json", meta, 0o640); err != nil {
 		return work, err
 	}
+	if _, err := tx.Exec(ctx, `insert into private.import_sources values ($1, $2)`, book, it.Key); err != nil {
+		return work, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return work, err
 	}

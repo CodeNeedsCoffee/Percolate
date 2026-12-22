@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -65,10 +66,16 @@ func run() error {
 	return nil
 }
 
-// runImport handles: percolate import <audiobookshelf-folder> <owner-user-id>
+// runImport handles:
+//
+//	percolate import <library folder to read> <owner user id>
+//	percolate import-progress <owner user id> [--dry-run] [old-name=new-name ...]
+//
+// import-progress reads the Audiobookshelf address and key from ABS_URL and ABS_TOKEN.
 func runImport(args []string) error {
-	if len(args) != 3 || args[0] != "import" {
-		return errors.New("usage: percolate import <library folder to read> <owner user id>")
+	usage := errors.New("usage: percolate import <folder> <owner id> | percolate import-progress <owner id> [--dry-run] [abs-name=percolate-name ...]")
+	if len(args) < 2 || (args[0] != "import" && args[0] != "import-progress") {
+		return usage
 	}
 	c, err := config.Load(os.Getenv)
 	if err != nil {
@@ -81,6 +88,36 @@ func runImport(args []string) error {
 		return err
 	}
 	defer db.Close()
+
+	if args[0] == "import-progress" {
+		abs := importer.ABS{URL: os.Getenv("ABS_URL"), Token: os.Getenv("ABS_TOKEN")}
+		if abs.URL == "" || abs.Token == "" {
+			return errors.New("set ABS_URL and ABS_TOKEN")
+		}
+		names, dry := map[string]string{}, false
+		for _, a := range args[2:] {
+			if a == "--dry-run" {
+				dry = true
+			} else if old, new, ok := strings.Cut(a, "="); ok {
+				names[old] = new
+			} else {
+				return usage
+			}
+		}
+		rep, err := importer.Progress(ctx, db.Pool(), abs, args[1], names, dry)
+		if err != nil {
+			return err
+		}
+		slog.Info("progress import finished", "dry_run", dry, "users", rep.Users, "users_matched", rep.UsersMatched,
+			"progress", rep.Progress, "progress_with_book", rep.ProgressFound, "bookmarks", rep.Bookmarks,
+			"bookmarks_with_book", rep.BookmarksFound, "sessions", rep.Sessions, "sessions_with_book", rep.SessionsFound,
+			"collections", rep.Collections, "written", rep.Written)
+		return nil
+	}
+
+	if len(args) != 3 {
+		return usage
+	}
 	source, err := os.OpenRoot(args[1])
 	if err != nil {
 		return err
