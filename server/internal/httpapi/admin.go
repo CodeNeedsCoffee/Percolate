@@ -189,8 +189,8 @@ func (a *api) queueJob(w http.ResponseWriter, r *http.Request, u auth.User) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if in.Kind != "scan" && in.Kind != "backup" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "only scan and backup can be started here"})
+	if in.Kind != "scan" && in.Kind != "backup" && in.Kind != "convert" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "only scan, backup and convert can be started here"})
 		return
 	}
 	if err := a.store.QueueJob(r.Context(), in.Kind, u.ID); err != nil {

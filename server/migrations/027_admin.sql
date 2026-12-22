@@ -526,7 +526,7 @@ begin
   insert into public.notifications (user_id, event) values (auth.uid(), 'admin.test');
 end $$;
 
--- ---------- release dates by hand, plugin approval ----------
+-- ---------- release dates by hand ----------
 create function admin_releases() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -563,25 +563,6 @@ begin
   delete from public.releases where id = p_release and source = 'manual';
   if not found then raise exception 'only releases added by hand can be removed' using errcode = '22023'; end if;
   perform private.audit('release.removed');
-end $$;
-
-create function admin_plugins() returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
-begin
-  perform private.must_admin();
-  return (select coalesce(jsonb_agg(x order by x.name), '[]') from (
-    select p.id, p.slug, p.name, p.webhook_url, p.scopes, p.approved_at,
-           (select count(*) from public.plugin_installs i where i.plugin_id = p.id) as installs
-      from public.plugins p) x);
-end $$;
-
-create function admin_approve_plugin(p_plugin uuid, p_approved boolean) returns void
-language plpgsql security definer set search_path = '' as $$
-begin
-  perform private.must_admin();
-  update public.plugins set approved_at = case when p_approved then now() end where id = p_plugin;
-  if not found then raise exception 'no such plugin' using errcode = 'P0002'; end if;
-  perform private.audit(case when p_approved then 'plugin.approved' else 'plugin.withdrawn' end);
 end $$;
 
 -- ---------- tidying names ----------

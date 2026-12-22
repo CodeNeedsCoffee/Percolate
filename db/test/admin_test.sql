@@ -85,7 +85,7 @@ select admin_test_notice();
 select pg_temp.check((select count(*) from notifications where event = 'admin.test') = 1, 'a test notice arrives');
 select admin_save_release('Next one', 'audiobook', '2031-01-01', 'Stripes', 'Ann Writer');
 select pg_temp.check(admin_releases() @> '[{"series":"Stripes"}]', 'a release can be added by hand');
-select admin_duplicates(), admin_deliveries(), admin_plugins(), admin_invites(), admin_settings();
+select admin_duplicates(), admin_deliveries(), admin_invites(), admin_settings();
 select admin_set_storage(pg_temp.uid('b'), 1000);
 select admin_set_storage(pg_temp.uid('b'), null);
 select admin_split_edition('20000000-0000-0000-0002-00000000000b');

@@ -21,7 +21,7 @@ pages.Server = async () => {
     api('/admin/logs'), api('/admin/backups').catch(() => null), rpc('admin_members')]);
   const name = id => (members.find(m => m.id === id) || {}).display_name || 'someone';
   const rate = s => size(s.bytes / Math.max(1, (Date.now() - new Date(s.started_at)) / 1000)) + ' a second';
-  const checked = el('p', { role: 'status' });
+  const checked = el('p', { role: 'status' }), updates = el('p', { role: 'status' });
   const jobs = o.jobs.map(j => row(`${j.kind}: ${j.status}`, j.error || when(j.created_at),
     j.status === 'queued' ? button('Cancel', after(() => rpc('admin_job', { p_job: j.id, p_action: 'cancel' }))) : null,
     j.status === 'failed' ? button('Retry', after(() => rpc('admin_job', { p_job: j.id, p_action: 'retry' }))) : null));
@@ -37,7 +37,11 @@ pages.Server = async () => {
       const r = await api('/admin/backups/check', {});
       checked.textContent = r.ok ? `${r.name} decrypts and is complete.` : `Problem: ${r.problem}`;
     })), checked, list(backups.backups.map(b => row(b.name, `${size(b.bytes)}, ${when(b.at)}`)), 'No backups yet')] : note('Backups are off.'),
-    h2('Jobs'), tools(button('Scan folders now', after(() => queue('scan')))), list(jobs, 'No jobs yet'),
+    h2('Jobs'), tools(button('Scan folders now', after(() => queue('scan'))), button('Convert comics now', after(() => queue('convert'))),
+      button('Check for updates', async () => {
+        const u = await api('/admin/update');
+        updates.textContent = u.newer ? `A newer version, ${u.latest}, is out. You run ${u.current}.` : `No newer release than ${u.current}.`;
+      })), updates, list(jobs, 'No jobs yet'),
     h2('Recent warnings and errors'), list(logs.lines.slice(0, 50).map(l => row(l.message, `${l.level}, ${when(l.at)}`)), 'None since the server started')];
 };
 
@@ -66,7 +70,8 @@ pages.Settings = async () => {
 };
 
 pages.More = async () => {
-  const [releases, plugins, deliveries, audit] = await Promise.all([rpc('admin_releases'), rpc('admin_plugins'), rpc('admin_deliveries'), rpc('admin_audit')]);
+  const [releases, addons, deliveries, audit] = await Promise.all([rpc('admin_releases'),
+    api('/admin/plugins').catch(e => { if (e.status === 501) return null; throw e; }), rpc('admin_deliveries'), rpc('admin_audit')]);
   const title = input('Title'), series = input('Series'), author = input('Author'), date = input('Release date', '', 'date');
   const format = select('Format', [['audiobook', 'Audiobook'], ['ebook', 'Ebook'], ['print', 'Print'], ['comic', 'Comic']], 'audiobook');
   const add = button('Add release', after(() => rpc('admin_save_release', { p_title: title.value.trim(), p_format: format.value,
@@ -89,8 +94,12 @@ pages.More = async () => {
     h2('Release dates'), tools(title, format, date, series, author, add),
     list(releases.map(r => row(r.title, [r.format, r.release_date || 'no date yet', r.series, r.author].filter(Boolean).join(', '),
       r.source === 'manual' ? button('Remove', after(() => rpc('admin_delete_release', { p_release: r.id }))) : null)), 'No releases yet'),
-    h2('Plugins'), list(plugins.map(p => row(p.name, `${p.scopes.join(', ') || 'no access'}, ${p.installs} installed, ${p.webhook_url || ''}`,
-      button(p.approved_at ? 'Withdraw' : 'Approve', after(() => rpc('admin_approve_plugin', { p_plugin: p.id, p_approved: !p.approved_at }))))), 'No plugins'),
+    h2('Plugins'), addons ? list(addons.plugins.map(p => row(p.name,
+      `${p.kind}. ${p.approved ? 'Approved' : 'Not running until you approve it'}. It can use the network; fingerprint ${p.code_sha256.slice(0, 12)}`,
+      p.approved && p.kind === 'import' ? button('Run', async () => { await api(`/admin/plugins/${p.slug}/run`, {}); toast('Queued'); }) : null,
+      // approval is for exactly the files listed, so a changed plugin asks again
+      button(p.approved ? 'Withdraw' : 'Approve', after(() => api('/admin/plugins/' + p.slug, { approved: !p.approved, code_sha256: p.code_sha256 }, 'PUT'))))),
+      'No plugins in the server’s plugin folder') : note('No plugin folder is set up.'),
     h2('Kindle sends not delivered'), list(deliveries.kindle.map(k => row(k.title, `${k.member}, ${k.status}${k.error ? ': ' + k.error : ''}, ${when(k.created_at)}`)), 'None'),
     h2('KOReader logins'), list(deliveries.koreader.map(k => row(k.username, `${k.member}, ${k.device}${k.revoked_at ? ', revoked' : ''}`,
       k.revoked_at ? null : danger('Revoke', `Revoke ${k.username}?`, after(() => rpc('admin_revoke_koreader', { p_username: k.username }))))), 'None'),
