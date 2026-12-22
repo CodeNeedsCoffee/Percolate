@@ -12,7 +12,7 @@ trap 'r "docker rm -f percolate-testdb >/dev/null; docker network rm percolate-t
 r "docker run -d --name percolate-testdb --network percolate-test --memory 2g -e PGCTLTIMEOUT=900 -e POSTGRES_PASSWORD=test $img >/dev/null"
 # the image restarts its database once while setting up, so wait for it to stay up
 r 'ok=0; for i in $(seq 420); do if docker exec -e PGPASSWORD=test percolate-testdb psql -h 127.0.0.1 -U supabase_admin -d postgres -c "select 1" >/dev/null 2>&1; then ok=$((ok+1)); else ok=0; fi; [ $ok -ge 8 ] && exit 0; sleep 2; done; echo "database never came up"; docker logs --tail 20 percolate-testdb; exit 1'
-for f in db/test/setup.sql db/0*.sql; do
+for f in db/test/setup.sql server/migrations/*.sql; do
   r 'docker exec -i -e PGPASSWORD=test percolate-testdb psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q -o /dev/null' < "$f" 2>&1 | grep -v NOTICE || true
 done
 r 'docker volume create percolate-bin >/dev/null; docker run --rm -i -v percolate-bin:/b alpine sh -c "cat > /b/e2e && chmod +x /b/e2e"' < bin/e2e.test

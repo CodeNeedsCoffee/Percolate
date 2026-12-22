@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A local stand-in for a Supabase project: its Postgres image and its real sign-in service
-# (GoTrue), with every migration applied. Writes .env with freshly made local-only secrets.
+# (GoTrue), Writes .env with freshly made local-only secrets.
 # Usage: scripts/local-supabase.sh [up|down]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,8 +26,7 @@ podman run -d --replace --name "$auth" --network "$net" -p 127.0.0.1:9999:9999 \
   "$auth_image" >/dev/null
 for _ in $(seq 60); do curl -sf "$url/health" >/dev/null && break; sleep 1; done
 curl -sf "$url/health" >/dev/null || { podman logs --tail 20 "$auth"; exit 1; }
-# our migrations go on top of the service's real auth tables, without the test stand-ins
-for f in db/0*.sql; do sql -o /dev/null < "$f" 2>&1 | grep -v NOTICE || true; done
+# the server applies the database changes itself when it starts
 umask 077
 cat > .env <<ENV
 # Local development only. Made by scripts/local-supabase.sh; safe to delete.

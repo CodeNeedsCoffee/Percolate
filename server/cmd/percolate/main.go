@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,7 +17,9 @@ import (
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/httpapi"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/importer"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/migrate"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
+	"github.com/CodeNeedsCoffee/Percolate/server/migrations"
 )
 
 func main() {
@@ -42,6 +45,13 @@ func run() error {
 		return err
 	}
 	defer db.Close()
+	applied, err := migrate.Run(ctx, db.Pool(), migrations.FS)
+	if err != nil {
+		return fmt.Errorf("database update failed: %w", err)
+	}
+	if len(applied) > 0 {
+		slog.Info("database updated", "changes", len(applied))
+	}
 	library, err := os.OpenRoot(c.LibraryDir) // nothing outside it can be opened
 	if err != nil {
 		return err
