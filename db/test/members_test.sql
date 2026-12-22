@@ -150,3 +150,11 @@ select pg_temp.check((select count(*) from jobs) = 0 and (select count(*) from s
 update server_settings set value = '999';
 select pg_temp.login('a');
 select pg_temp.check((select value = '15' from server_settings where key = 'max_streams'), 'members cannot change settings');
+
+-- ---------- invite only (018) ----------
+reset role;
+insert into auth.users (id) values ('00000000-0000-0000-0001-0000000000ff');
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0001-0000000000ff","aal":"aal2","role":"authenticated"}', false);
+select pg_temp.denied($q$insert into profiles (id, username, display_name) values (auth.uid(), 'sneaky', 'x')$q$, 'nobody makes their own profile');
+select pg_temp.check((select count(*) from profiles) = 0 and (select count(*) from works) = 0 and (select count(*) from books) = 0, 'an uninvited account sees nothing');

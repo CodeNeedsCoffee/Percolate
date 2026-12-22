@@ -11,8 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/httpapi"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
 )
 
 func main() {
@@ -27,10 +29,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// no overall write timeout: long downloads and streams are normal
-	srv := &http.Server{Addr: c.Listen, Handler: httpapi.New(c), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	db, err := store.Open(ctx, c.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	library, err := os.OpenRoot(c.LibraryDir) // nothing outside it can be opened
+	if err != nil {
+		return err
+	}
+	defer library.Close()
+	handler := httpapi.New(c, db, auth.New(c.SupabaseURL, c.JWTSecret), library)
+	// no overall write timeout: long downloads and streams are normal
+	srv := &http.Server{Addr: c.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
 	slog.Info("listening", "address", c.Listen, "version", httpapi.Version)

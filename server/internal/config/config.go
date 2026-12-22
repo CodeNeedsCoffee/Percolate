@@ -14,6 +14,8 @@ type Config struct {
 	Name            string
 	SupabaseURL     string
 	SupabaseAnonKey string
+	JWTSecret       string
+	DatabaseURL     string
 	LibraryDir      string
 	MaxStreams      int
 }
@@ -25,6 +27,8 @@ func Load(getenv func(string) string) (Config, error) {
 		Name:            or(getenv("PERCOLATE_NAME"), "Percolate"),
 		SupabaseURL:     getenv("SUPABASE_URL"),
 		SupabaseAnonKey: getenv("SUPABASE_ANON_KEY"),
+		JWTSecret:       getenv("SUPABASE_JWT_SECRET"),
+		DatabaseURL:     getenv("DATABASE_URL"),
 		LibraryDir:      or(getenv("PERCOLATE_LIBRARY"), "/library"),
 		MaxStreams:      15,
 	}
@@ -41,6 +45,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.SupabaseAnonKey == "" {
 		errs = append(errs, errors.New("SUPABASE_ANON_KEY is not set"))
+	}
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New("DATABASE_URL is not set"))
 	}
 	return c, errors.Join(errs...)
 }

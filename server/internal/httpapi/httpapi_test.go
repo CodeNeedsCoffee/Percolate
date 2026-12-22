@@ -11,7 +11,7 @@ import (
 
 func get(t *testing.T, path string) (int, map[string]any) {
 	t.Helper()
-	h := New(config.Config{Name: "Home", SupabaseURL: "https://x.supabase.co", SupabaseAnonKey: "anon"})
+	h := New(config.Config{Name: "Home", SupabaseURL: "https://x.supabase.co", SupabaseAnonKey: "anon"}, nil, nil, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	var body map[string]any

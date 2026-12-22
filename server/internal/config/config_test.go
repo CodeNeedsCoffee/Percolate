@@ -5,7 +5,7 @@ import "testing"
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestLoad(t *testing.T) {
-	good := map[string]string{"SUPABASE_URL": "https://x.supabase.co", "SUPABASE_ANON_KEY": "k"}
+	good := map[string]string{"SUPABASE_URL": "https://x.supabase.co", "SUPABASE_ANON_KEY": "k", "DATABASE_URL": "postgres://x"}
 	c, err := Load(env(good))
 	if err != nil || c.Listen != ":8440" || c.MaxStreams != 15 {
 		t.Fatalf("defaults: %+v %v", c, err)

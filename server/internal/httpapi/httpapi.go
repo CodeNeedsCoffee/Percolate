@@ -3,9 +3,16 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
+	"os"
+	"strings"
 
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/streams"
 )
 
 // APIVersion changes only when older apps would break.
@@ -14,8 +21,21 @@ const APIVersion = 1
 // Version is set at build time.
 var Version = "dev"
 
-// New returns the handler for every route.
-func New(c config.Config) http.Handler {
+type api struct {
+	store   *store.Store
+	auth    *auth.Verifier
+	library *os.Root
+	limit   *streams.Limiter
+	links   links
+	busy    busy
+}
+
+const osAppend = os.O_WRONLY | os.O_APPEND
+
+// New returns the handler for every route. Without a store only the public routes exist.
+func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root) http.Handler {
+	a := &api{store: s, auth: v, library: library, limit: streams.New(max(c.MaxStreams, 1)),
+		links: links{m: map[string]link{}}, busy: busy{m: map[string]bool{}}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -30,10 +50,78 @@ func New(c config.Config) http.Handler {
 			"supabase_anon_key": c.SupabaseAnonKey,
 		})
 	})
+	if s != nil {
+		mux.HandleFunc("POST /api/v1/invites/redeem", a.signedIn(a.redeemInvite))
+		mux.HandleFunc("GET /api/v1/books/{id}/files", a.signedIn(a.bookFiles))
+		mux.HandleFunc("POST /api/v1/files/{id}/link", a.signedIn(a.fileLink))
+		mux.HandleFunc("GET /api/v1/stream/{token}", a.stream)
+		mux.HandleFunc("POST /api/v1/uploads", a.signedIn(a.startUpload))
+		mux.HandleFunc("HEAD /api/v1/uploads/{id}", a.signedIn(a.uploadStatus))
+		mux.HandleFunc("PATCH /api/v1/uploads/{id}", a.signedIn(a.sendPart))
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 	return headers(mux)
+}
+
+// signedIn requires a valid sign-in token. What the user may do is the database's decision.
+func (a *api) signedIn(h func(http.ResponseWriter, *http.Request, auth.User)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if ok {
+			if u, err := a.auth.Verify(r.Context(), token); err == nil {
+				h(w, r, u)
+				return
+			}
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in again"})
+	}
+}
+
+func (a *api) redeemInvite(w http.ResponseWriter, r *http.Request, u auth.User) {
+	var in struct {
+		Code     string `json:"code"`
+		Username string `json:"username"`
+		Name     string `json:"display_name"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	inviter, err := a.store.Join(r.Context(), u.ID, in.Code, in.Username, in.Name)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"invited_by": inviter})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, into any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(into); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that request couldn't be read"})
+		return false
+	}
+	return true
+}
+
+// writeError says what went wrong without leaking server details.
+func writeError(w http.ResponseWriter, err error) {
+	status, message := http.StatusInternalServerError, "something went wrong on the server"
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		status, message = http.StatusNotFound, "not found"
+	case errors.Is(err, store.ErrNotAllowed):
+		status, message = http.StatusForbidden, "you're not allowed to do that"
+	case errors.Is(err, store.ErrFull):
+		status, message = http.StatusInsufficientStorage, "not enough storage left"
+	case errors.Is(err, store.ErrTaken):
+		status, message = http.StatusConflict, "that name is taken"
+	case errors.Is(err, store.ErrInvalid):
+		status, message = http.StatusBadRequest, "that name can't be used"
+	default:
+		slog.Error("request failed", "error", err)
+	}
+	writeJSON(w, status, map[string]string{"error": message})
 }
 
 func headers(next http.Handler) http.Handler {
