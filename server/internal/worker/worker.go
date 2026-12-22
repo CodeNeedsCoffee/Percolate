@@ -14,12 +14,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/library"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/push"
 )
 
 // Worker runs queued jobs and regular upkeep.
@@ -32,6 +35,14 @@ type Worker struct {
 	// Hook is run after a backup with the backup folder as its argument. This is how other
 	// storage locations are added.
 	Hook string
+
+	Mail        config.SMTP
+	KindleMaxMB int
+	Push        *push.Client // nil turns push off
+	Plugins     Plugins
+	NightHour   int
+
+	converting sync.Mutex
 }
 
 const keepDatabaseCopies = 30
@@ -69,6 +80,9 @@ func (w *Worker) Once(ctx context.Context) error {
 		where not exists (select 1 from public.jobs where kind = 'scan' and created_at > now() - interval '24 hours')`); err != nil {
 		return err
 	}
+	if err := w.upkeep(ctx); err != nil {
+		return err
+	}
 	for {
 		var id, kind string
 		err := w.DB.QueryRow(ctx, `update public.jobs set status = 'running' where id = (
@@ -80,7 +94,7 @@ func (w *Worker) Once(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		detail, jobErr := w.job(ctx, kind)
+		detail, jobErr := w.job(ctx, id, kind)
 		status, message := "done", ""
 		if jobErr != nil {
 			status, message = "failed", jobErr.Error()
@@ -137,13 +151,17 @@ func (w *Worker) measure(ctx context.Context) error {
 	return err
 }
 
-func (w *Worker) job(ctx context.Context, kind string) (map[string]any, error) {
+func (w *Worker) job(ctx context.Context, id, kind string) (map[string]any, error) {
 	switch kind {
 	case "scan":
 		rep, err := library.Scan(ctx, w.DB, w.Library.FS())
 		return map[string]any{"checked": rep.Checked, "moved": rep.Moved, "missing": rep.Missing}, err
 	case "backup":
 		return w.backup(ctx)
+	case "convert":
+		return w.convertAll(ctx)
+	case "import":
+		return w.importWith(ctx, id)
 	}
 	return map[string]any{}, fmt.Errorf("this server can't run %s jobs yet", kind)
 }
@@ -224,6 +242,9 @@ func (w *Worker) backup(ctx context.Context) (map[string]any, error) {
 		if msg, err := exec.CommandContext(ctx, w.Hook, w.BackupDir).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("the backup was made, but copying it elsewhere failed: %s", strings.TrimSpace(string(msg)))
 		}
+	}
+	if err := w.copyElsewhere(ctx); err != nil {
+		return nil, fmt.Errorf("the backup was made, but copying it elsewhere failed: %w", err)
 	}
 	return map[string]any{"database": name, "books_copied": copied}, nil
 }

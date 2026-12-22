@@ -17,6 +17,7 @@ import (
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/streams"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/worker"
 )
 
 // APIVersion changes only when older apps would break.
@@ -34,12 +35,14 @@ type api struct {
 	busy     busy
 	accounts *accounts.Admin
 	throttle throttle
+	services services
 }
 
 const osAppend = os.O_WRONLY | os.O_APPEND
 
-// New returns the handler for every route. Without a store only the public routes exist.
-func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, admin *accounts.Admin) http.Handler {
+// New returns the handler for every route. Without a store only the public routes exist. bg is
+// the background worker, for work an app can ask for directly.
+func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, admin *accounts.Admin, bg ...*worker.Worker) http.Handler {
 	a := &api{store: s, auth: v, library: library, limit: streams.New(max(c.MaxStreams, 1)),
 		links: links{m: map[string]link{}}, busy: busy{m: map[string]bool{}},
 		accounts: admin, throttle: throttle{m: map[string][]time.Time{}}}
@@ -77,6 +80,11 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		mux.HandleFunc("PUT /api/v1/admin/members/{id}", a.admin(a.setMember))
 		mux.HandleFunc("POST /api/v1/admin/invites", a.admin(a.createInvite))
 		mux.Handle("GET /admin/", adminui.Handler(origin(c.AuthURL)))
+		var w *worker.Worker
+		if len(bg) > 0 {
+			w = bg[0]
+		}
+		a.serviceRoutes(mux, c, w)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})

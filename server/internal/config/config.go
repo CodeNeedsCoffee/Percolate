@@ -24,6 +24,7 @@ type Config struct {
 	BackupDir       string // optional
 	BackupKey       string
 	BackupHook      string
+	Services
 }
 
 // Load reads settings through getenv, so tests need no real environment.
@@ -43,7 +44,8 @@ func Load(getenv func(string) string) (Config, error) {
 		BackupKey:       getenv("PERCOLATE_BACKUP_KEY"),
 		BackupHook:      getenv("PERCOLATE_BACKUP_HOOK"),
 	}
-	var errs []error
+	services, errs := loadServices(getenv)
+	c.Services = services
 	if v := getenv("PERCOLATE_MAX_STREAMS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {

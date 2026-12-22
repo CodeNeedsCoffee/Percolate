@@ -19,6 +19,8 @@ import (
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/httpapi"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/importer"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/migrate"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/plugin"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/push"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/worker"
 	"github.com/CodeNeedsCoffee/Percolate/server/migrations"
@@ -28,6 +30,8 @@ func main() {
 	command := run
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "plugin-exec": // only the server runs this, to confine a plugin before starting it
+			command = func() error { return plugin.Enter(os.Args[2:]) }
 		case "create-admin":
 			command = func() error { return createAdmin(os.Args[2:]) }
 		case "decrypt-backup":
@@ -66,9 +70,13 @@ func run() error {
 		return err
 	}
 	defer library.Close()
-	handler := httpapi.New(c, db, auth.New(c.SupabaseURL, c.JWTSecret), library, accounts.New(c.AuthURL, c.ServiceKey))
-	bg := &worker.Worker{DB: db.Pool(), Library: library, DatabaseURL: c.DatabaseURL, BackupDir: c.BackupDir, BackupKey: c.BackupKey, Hook: c.BackupHook}
+	bg, err := newWorker(c, db, library)
+	if err != nil {
+		return err
+	}
+	handler := httpapi.New(c, db, auth.New(c.SupabaseURL, c.JWTSecret), library, accounts.New(c.AuthURL, c.ServiceKey), bg)
 	go bg.Run(ctx)
+	go bg.Deliver(ctx)
 	// no overall write timeout: long downloads and streams are normal
 	srv := &http.Server{Addr: c.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	failed := make(chan error, 1)
@@ -85,6 +93,31 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+func newWorker(c config.Config, db *store.Store, library *os.Root) (*worker.Worker, error) {
+	bg := &worker.Worker{DB: db.Pool(), Library: library, DatabaseURL: c.DatabaseURL, BackupDir: c.BackupDir,
+		BackupKey: c.BackupKey, Hook: c.BackupHook, Mail: c.SMTP, KindleMaxMB: c.KindleMaxMB, NightHour: c.NightHour}
+	if c.Firebase != "" {
+		client, err := push.Open(c.Firebase)
+		if err != nil {
+			return nil, err
+		}
+		bg.Push = client
+	}
+	if c.PluginDir != "" {
+		plugin.Protect() // plugins run as the same user and mustn't read the server's keys
+		self, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		bg.Plugins = worker.Plugins{Folder: c.PluginDir,
+			Runner: plugin.Runner{Self: []string{self, "plugin-exec"}, Unconfined: c.UnconfinedPlugins}}
+		if !plugin.Confined() {
+			slog.Warn("this kernel can't confine plugins", "they_run", c.UnconfinedPlugins)
+		}
+	}
+	return bg, nil
 }
 
 // runImport handles:
