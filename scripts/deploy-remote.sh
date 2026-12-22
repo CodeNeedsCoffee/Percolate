@@ -93,10 +93,10 @@ PY
   dc ps
 }
 
-# folders the server reads from, made before Docker would make them as root
 # the server installs catalog plugins there and you can still add them by hand; needs the image on the host
 own_plugins() { r "docker run --rm -v $dir/plugins:/plugins --user root --entrypoint sh percolate:local -c 'chown 10001:$(r id -g) /plugins && chmod 2775 /plugins'"; }
 
+# folders the server reads from, made before Docker would make them as root
 host_folders() { r "mkdir -p $dir/secrets $dir/plugins && chmod 755 $dir/secrets"; }
 
 # the Firebase key file named in the settings file, if any, so that the server can send push
