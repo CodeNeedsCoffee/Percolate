@@ -6,6 +6,8 @@ insert into profiles (id, username, display_name) values
  ('00000000-0000-0000-0000-00000000000a','alice','Alice'),
  ('00000000-0000-0000-0000-00000000000b','bob','Bob'),
  ('00000000-0000-0000-0000-00000000000c','carol','Carol');
+-- everyone may upload and share unless a test says otherwise (015)
+insert into member_permissions select id, true, true, 0 from profiles;
 insert into works values ('10000000-0000-0000-0000-000000000001','Dune');
 insert into books (id, work_id, owner_id, title) values
  ('20000000-0000-0000-0000-00000000000a','10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000000a','Dune (A)'),
@@ -47,7 +49,15 @@ select pg_temp.login('b');
 select pg_temp.check((select count(*) from progress) = 0, 'an unaccepted tandem shows nothing');
 select accept_tandem(current_setting('test.tandem')::uuid, '20000000-0000-0000-0000-00000000000b');
 select pg_temp.check((select percent from progress) = 10, 'tandem partner sees progress');
-select pg_temp.denied($q$select join_jam(current_setting('test.jam')::uuid)$q$, 'jam needs your own access to the book');
+reset role;
+update books set lendable = false where id = '20000000-0000-0000-0000-00000000000a';
+set role authenticated;
+select pg_temp.login('b');
+select pg_temp.denied($q$select join_jam(current_setting('test.jam')::uuid)$q$, 'no lending: joining needs your own access');
+reset role;
+update books set lendable = true where id = '20000000-0000-0000-0000-00000000000a';
+set role authenticated;
+select pg_temp.login('b');
 
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from progress) = 0, 'stranger sees no progress');
@@ -222,6 +232,9 @@ select pg_temp.check((select limit_bytes from my_storage()) = 21474836480, 'an o
 -- ---------- child limits (007) ----------
 -- carol is the child, bob the guardian and owner of the book
 reset role;
+-- from here on sessions used a second factor, which guardian powers need (015)
+create or replace function pg_temp.login(who text) returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub','00000000-0000-0000-0000-00000000000'||who,'aal','aal2','role','authenticated')::text, false) $$;
 delete from blocks;
 delete from book_rules;
 insert into friendships (user_a, user_b, requested_by, accepted_at) values
