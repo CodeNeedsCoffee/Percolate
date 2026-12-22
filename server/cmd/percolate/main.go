@@ -18,6 +18,7 @@ import (
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/httpapi"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/importer"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/logring"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/migrate"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/worker"
@@ -25,6 +26,8 @@ import (
 )
 
 func main() {
+	// warnings and errors are also kept for the admin page
+	slog.SetDefault(slog.New(logring.Handler{Handler: slog.NewTextHandler(os.Stderr, nil)}))
 	command := run
 	if len(os.Args) > 1 {
 		switch os.Args[1] {

@@ -1,0 +1,97 @@
+-- The admin page's functions (027). Uses its own users.
+\set ON_ERROR_STOP on
+-- a = admin, b = member with a book, c = another member, d = child
+insert into auth.users (id) select ('00000000-0000-0000-0002-00000000000'||x)::uuid from unnest(array['a','b','c','d']) x;
+insert into profiles (id, username, display_name)
+  select ('00000000-0000-0000-0002-00000000000'||x)::uuid, 'n_'||x||x, 'n'||x from unnest(array['a','b','c','d']) x;
+insert into private.staff values ('00000000-0000-0000-0002-00000000000a');
+insert into account_limits (user_id, guardian_id, max_age) values
+ ('00000000-0000-0000-0002-00000000000d','00000000-0000-0000-0002-00000000000b', 10);
+insert into books (id, work_id, owner_id, title, duration_ms)
+  values ('20000000-0000-0000-0002-00000000000b', null, '00000000-0000-0000-0002-00000000000b', 'Zebra Tales', 9000);
+insert into auth.sessions (user_id) values ('00000000-0000-0000-0002-00000000000c');
+
+create function pg_temp.uid(who text) returns uuid language sql as $$ select ('00000000-0000-0000-0002-00000000000'||who)::uuid $$;
+create function pg_temp.login(who text, level text default 'aal2') returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub','00000000-0000-0000-0002-00000000000'||who,'aal',level,'role','authenticated')::text, false) $$;
+create function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
+begin if ok is not true then raise exception 'FAILED: %', what; end if; raise notice 'ok: %', what; end $$;
+create function pg_temp.fails(q text, state text, what text) returns void language plpgsql as $$
+begin
+  begin execute q; exception when others then
+    if sqlstate = state then raise notice 'ok: %', what; return; end if;
+    raise exception 'FAILED: % (got % %)', what, sqlstate, sqlerrm;
+  end;
+  raise exception 'FAILED: %', what;
+end $$;
+grant execute on all functions in schema pg_temp to authenticated, anon;
+
+set role authenticated;
+select pg_temp.login('b');
+select pg_temp.fails('select admin_members()', '42501', 'a member cannot list members');
+select pg_temp.fails('select admin_books()', '42501', 'a member cannot list every book');
+select pg_temp.fails($q$select admin_set_admin(auth.uid(), true)$q$, '42501', 'a member cannot make themselves admin');
+select pg_temp.fails($q$select private.audit('forged')$q$, '42501', 'the audit log cannot be written directly');
+select pg_temp.login('a', 'aal1');
+select pg_temp.fails('select admin_members()', '42501', 'an admin needs the second factor');
+
+select pg_temp.login('a');
+select pg_temp.check(jsonb_array_length(admin_members()) >= 4, 'an admin lists members');
+select pg_temp.check(admin_books('zebra') -> 0 ->> 'owner' = 'nb', 'an admin finds a book they cannot read');
+select pg_temp.check((select count(*) from books where id = '20000000-0000-0000-0002-00000000000b') = 0, 'listing a book gives no right to read it');
+select admin_edit_books(array['20000000-0000-0000-0002-00000000000b']::uuid[],
+  '{"min_age": 16, "tags": ["Scary ", "scary"], "warnings": ["horror"], "authors": ["Ann Writer"], "series": "Stripes", "sequence": 2}');
+select pg_temp.check(admin_books('stripes') -> 0 @> '{"min_age":16,"tags":["scary"],"authors":["Ann Writer"],"series":"Stripes"}', 'details, tags and series are saved');
+select pg_temp.check(admin_why(pg_temp.uid('d'), '20000000-0000-0000-0002-00000000000b') -> 'reasons' ->> 0 like 'It is rated 16%', 'why: above the child''s age');
+select pg_temp.check(not (admin_why(pg_temp.uid('c'), '20000000-0000-0000-0002-00000000000b') ->> 'can_read')::boolean, 'why: nothing shares it');
+select pg_temp.check(auth.uid() = pg_temp.uid('a'), 'asking why leaves the admin signed in as themselves');
+select admin_set_chapters('20000000-0000-0000-0002-00000000000b', '[{"title":"Two","start_ms":4000},{"title":"One","start_ms":0}]');
+select pg_temp.check(admin_chapters('20000000-0000-0000-0002-00000000000b') -> 1 ->> 'title' = 'Two', 'chapters are put in order');
+select admin_rename('tags', 'scary', 'spooky');
+select pg_temp.check(admin_names('tags') @> '[{"name":"spooky"}]', 'a tag is renamed');
+select admin_trash_book('20000000-0000-0000-0002-00000000000b');
+select pg_temp.check(jsonb_array_length(admin_books('zebra', 0, 'deleted')) = 1, 'a deleted book is listed as deleted');
+select admin_trash_book('20000000-0000-0000-0002-00000000000b', true);
+
+select pg_temp.fails($q$select admin_set_admin(pg_temp.uid('d'), true)$q$, '22023', 'a child cannot be an admin');
+select pg_temp.fails($q$select admin_set_disabled(auth.uid(), true)$q$, '22023', 'an admin cannot disable themselves');
+select admin_set_disabled(pg_temp.uid('c'), true);
+select pg_temp.login('c');
+select pg_temp.check((select count(*) from profiles) = 0, 'a disabled member sees nothing');
+select pg_temp.login('a');
+select admin_set_disabled(pg_temp.uid('c'), false);
+reset role;
+select pg_temp.check(not exists (select 1 from auth.sessions where user_id = pg_temp.uid('c')), 'disabling signs them out');
+set role authenticated;
+
+select admin_save_settings('{"max_streams": 3, "member_defaults": {"can_upload": true, "can_share": false, "invite_limit": 1}}');
+select pg_temp.fails($q$select admin_save_settings('{"secret": 1}')$q$, '22023', 'unknown settings are refused');
+reset role;
+insert into auth.users (id) values (pg_temp.uid('e'));
+insert into profiles (id, username, display_name) values (pg_temp.uid('e'), 'n_ee', 'ne');
+select pg_temp.check((select can_upload and invite_limit = 1 from member_permissions where user_id = pg_temp.uid('e')), 'new members get the defaults');
+update server_settings set value = '{"can_upload": false, "can_share": false, "invite_limit": 0}' where key = 'member_defaults';
+update server_settings set value = '15' where key = 'max_streams';
+set role authenticated;
+
+select pg_temp.login('b');
+insert into reports (reporter_id, subject_type, subject_id, reason) values (auth.uid(), 'book', '20000000-0000-0000-0002-00000000000b', 'test');
+select pg_temp.login('a');
+select admin_close_report((admin_reports() -> 0 ->> 'id')::uuid, false);
+select pg_temp.check(jsonb_array_length(admin_reports()) = 0 or admin_reports() -> 0 ->> 'subject_type' <> 'book', 'a dismissed report leaves the list');
+select pg_temp.check(jsonb_array_length(admin_audit()) > 5, 'admin actions are logged');
+select admin_test_notice();
+select pg_temp.check((select count(*) from notifications where event = 'admin.test') = 1, 'a test notice arrives');
+select admin_save_release('Next one', 'audiobook', '2031-01-01', 'Stripes', 'Ann Writer');
+select pg_temp.check(admin_releases() @> '[{"series":"Stripes"}]', 'a release can be added by hand');
+select admin_duplicates(), admin_deliveries(), admin_plugins(), admin_invites(), admin_settings();
+select admin_set_storage(pg_temp.uid('b'), 1000);
+select admin_set_storage(pg_temp.uid('b'), null);
+select admin_split_edition('20000000-0000-0000-0002-00000000000b');
+select admin_sign_out(pg_temp.uid('b'));
+select admin_set_admin(pg_temp.uid('b'), true);
+select admin_set_admin(pg_temp.uid('b'), false);
+reset role;
+delete from private.staff where user_id <> pg_temp.uid('a');
+set role authenticated;
+select pg_temp.fails($q$select admin_set_admin(auth.uid(), false)$q$, '22023', 'the last admin stays');

@@ -44,9 +44,14 @@ func (w *world) exec(q string, args ...any) {
 
 func token(t *testing.T, user string) string {
 	t.Helper()
+	return tokenAt(t, user, "aal1")
+}
+
+func tokenAt(t *testing.T, user, level string) string {
+	t.Helper()
 	s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"iss": "https://x.supabase.co/auth/v1", "aud": "authenticated", "role": "authenticated",
-		"sub": user, "aal": "aal1", "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(secret))
+		"sub": user, "aal": level, "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(secret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,5 +251,36 @@ func TestFifteenAtOnce(t *testing.T) {
 	url := w.json("POST", "/api/v1/files/"+file+"/link", u, nil, 200)["url"].(string)
 	if code, _, _ := w.call("GET", url, "", nil, nil); code != 503 {
 		t.Errorf("sixteenth listener: %d", code)
+	}
+}
+
+func TestAdminRoutes(t *testing.T) {
+	w := setup(t, 15)
+	admin, member := id(200), id(201)
+	for _, u := range []string{admin, member} {
+		w.exec(`insert into auth.users (id) values ($1) on conflict do nothing`, u)
+	}
+	w.exec(`insert into public.profiles (id, username, display_name) values ($1, 'routes_a', 'A'), ($2, 'routes_m', 'M') on conflict do nothing`, admin, member)
+	w.exec(`insert into private.staff values ($1) on conflict do nothing`, admin)
+	get := func(path, user, level string) int {
+		code, _, _ := w.call("GET", path, "", nil, map[string]string{"Authorization": "Bearer " + tokenAt(t, user, level)})
+		return code
+	}
+	for _, path := range []string{"/api/v1/admin/streams", "/api/v1/admin/logs", "/api/v1/admin/health"} {
+		if code := get(path, admin, "aal2"); code != 200 {
+			t.Errorf("%s as admin: %d", path, code)
+		}
+		if code := get(path, admin, "aal1"); code != 403 {
+			t.Errorf("%s without a second factor: %d", path, code)
+		}
+		if code := get(path, member, "aal2"); code != 403 {
+			t.Errorf("%s as a member: %d", path, code)
+		}
+	}
+	// the name and limit chosen on the admin page are used
+	w.exec(`update public.server_settings set value = '"Home shelf"' where key = 'server_name'`)
+	defer w.exec(`update public.server_settings set value = '""' where key = 'server_name'`)
+	if got := setup(t, 15).json("GET", "/api/v1/server", "", nil, 200)["name"]; got != "Home shelf" {
+		t.Errorf("name: %v", got)
 	}
 }

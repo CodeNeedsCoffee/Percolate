@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/accounts"
@@ -26,14 +28,19 @@ const APIVersion = 1
 var Version = "dev"
 
 type api struct {
-	store    *store.Store
-	auth     *auth.Verifier
-	library  *os.Root
-	limit    *streams.Limiter
-	links    links
-	busy     busy
-	accounts *accounts.Admin
-	throttle throttle
+	store      *store.Store
+	auth       *auth.Verifier
+	library    *os.Root
+	limit      *streams.Limiter
+	links      links
+	busy       busy
+	accounts   *accounts.Admin
+	throttle   throttle
+	backupDir  string
+	backupKey  string
+	settingsMu sync.Mutex
+	settingsAt time.Time
+	serverName string
 }
 
 const osAppend = os.O_WRONLY | os.O_APPEND
@@ -42,15 +49,20 @@ const osAppend = os.O_WRONLY | os.O_APPEND
 func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, admin *accounts.Admin) http.Handler {
 	a := &api{store: s, auth: v, library: library, limit: streams.New(max(c.MaxStreams, 1)),
 		links: links{m: map[string]link{}}, busy: busy{m: map[string]bool{}},
-		accounts: admin, throttle: throttle{m: map[string][]time.Time{}}}
+		accounts: admin, throttle: throttle{m: map[string][]time.Time{}},
+		backupDir: c.BackupDir, backupKey: c.BackupKey}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	// what an app needs before anyone signs in; all of it is safe to publish
 	mux.HandleFunc("GET /api/v1/server", func(w http.ResponseWriter, _ *http.Request) {
+		name := c.Name
+		if chosen := a.applySettings(); chosen != "" {
+			name = chosen
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"name":              c.Name,
+			"name":              name,
 			"version":           Version,
 			"api_version":       APIVersion,
 			"supabase_url":      c.SupabaseURL,
@@ -76,12 +88,39 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		mux.HandleFunc("GET /api/v1/admin/members", a.admin(a.members))
 		mux.HandleFunc("PUT /api/v1/admin/members/{id}", a.admin(a.setMember))
 		mux.HandleFunc("POST /api/v1/admin/invites", a.admin(a.createInvite))
+		mux.HandleFunc("DELETE /api/v1/admin/members/{id}", a.admin(a.removeMember))
+		mux.HandleFunc("POST /api/v1/admin/members/{id}/reset-factor", a.admin(a.resetFactor))
+		mux.HandleFunc("POST /api/v1/admin/members/{id}/sign-in-email", a.admin(a.sendSignIn))
+		mux.HandleFunc("GET /api/v1/admin/streams", a.admin(a.streams))
+		mux.HandleFunc("GET /api/v1/admin/logs", a.admin(a.logs))
+		mux.HandleFunc("GET /api/v1/admin/health", a.admin(a.health))
+		mux.HandleFunc("GET /api/v1/admin/backups", a.admin(a.backups))
+		mux.HandleFunc("POST /api/v1/admin/backups/check", a.admin(a.checkBackup))
 		mux.Handle("GET /admin/", adminui.Handler(origin(c.AuthURL)))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 	return headers(mux)
+}
+
+// applySettings takes up the stream limit and server name from the admin page, asking the
+// database at most twice a minute. It returns the name, or "" for the configured one.
+func (a *api) applySettings() string {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	if a.store != nil && time.Since(a.settingsAt) > 30*time.Second {
+		a.settingsAt = time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if streams, name, err := a.store.Settings(ctx); err == nil {
+			a.serverName = name
+			if streams > 0 {
+				a.limit.SetMax(streams)
+			}
+		}
+	}
+	return a.serverName
 }
 
 // origin is the scheme and host of an address, for the admin screen's content policy.
@@ -136,6 +175,8 @@ func readJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 func writeError(w http.ResponseWriter, err error) {
 	status, message := http.StatusInternalServerError, "something went wrong on the server"
 	switch {
+	case errors.Is(err, accounts.ErrNoEmail):
+		status, message = http.StatusConflict, "this account has no email address"
 	case errors.Is(err, store.ErrNotFound):
 		status, message = http.StatusNotFound, "not found"
 	case errors.Is(err, store.ErrNotAllowed):
