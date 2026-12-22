@@ -127,8 +127,9 @@ sent. `PERCOLATE_UPDATE_CHECK=off` turns it off.
 console, make a project, then **Project settings → Service accounts → Generate new private key**. With
 `compose.yaml`, set `FIREBASE_SERVICE_ACCOUNT_PATH` to the downloaded file; it must be readable by user id
 10001. With `deploy-remote.sh hosted`, set `FIREBASE_SERVICE_ACCOUNT_FILE` in the settings file. Keep the file
-secret. People are sent only the kinds they choose, and nothing until they do. A "server is down" push can't
-come from this server.
+secret. People are sent only the kinds they choose, and nothing until they do. With hosted Supabase, a
+"server is down" push comes from Supabase instead: run `npx supabase login` once, then
+`scripts/setup-server-down.sh`.
 
 **Plugins** are small programs you add yourself: one folder each in the plugin folder (`PERCOLATE_PLUGIN_PATH`
 with `compose.yaml`; `plugins/` beside `.env` with `deploy-remote.sh`), holding `plugin.json` and the program:
