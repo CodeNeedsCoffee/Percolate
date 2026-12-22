@@ -165,7 +165,7 @@ func (a *api) setDetails(w http.ResponseWriter, r *http.Request, u auth.User) {
 		writeError(w, store.ErrInvalid)
 		return
 	}
-	if err := a.store.SetDetails(r.Context(), r.PathValue("id"), n); err != nil {
+	if err := a.store.SetDetails(r.Context(), u, r.PathValue("id"), n); err != nil {
 		writeError(w, err)
 		return
 	}

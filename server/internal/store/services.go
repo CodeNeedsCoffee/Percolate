@@ -161,6 +161,11 @@ func (s *Store) SavePlace(ctx context.Context, u auth.User, device string, p Pla
 	if err != nil {
 		return at, translate(err)
 	}
+	// a document id is whatever the e-reader says, so keep only so many of them
+	if _, err := s.pool.Exec(ctx, `delete from public.koreader_progress where user_id = $1 and document in
+		(select document from public.koreader_progress where user_id = $1 order by updated_at desc offset 2000)`, u.ID); err != nil {
+		return at, translate(err)
+	}
 	d, err := s.FindDocument(ctx, u, p.Document)
 	if errors.Is(err, ErrNotFound) {
 		return at, nil
@@ -201,7 +206,15 @@ type NewDetails struct {
 }
 
 // SetDetails writes what someone chose from a lookup. The caller has checked EditableBook.
-func (s *Store) SetDetails(ctx context.Context, book string, n NewDetails) error {
+func (s *Store) SetDetails(ctx context.Context, u auth.User, book string, n NewDetails) error {
+	if len(n.Authors) > 0 {
+		if err := s.asUser(ctx, u, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `select public.set_book_credits($1, p_authors => $2)`, book, n.Authors)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -211,25 +224,6 @@ func (s *Store) SetDetails(ctx context.Context, book string, n NewDetails) error
 		subtitle = coalesce(nullif($3, ''), subtitle), description = coalesce(nullif($4, ''), description),
 		isbn = coalesce(nullif($5, ''), isbn) where id = $1`, book, n.Title, n.Subtitle, n.Description, n.ISBN); err != nil {
 		return translate(err)
-	}
-	if len(n.Authors) > 0 {
-		if _, err := tx.Exec(ctx, `delete from public.book_people where book_id = $1 and role = 'author'`, book); err != nil {
-			return translate(err)
-		}
-		for i, name := range n.Authors {
-			var person string
-			err := tx.QueryRow(ctx, `select id::text from public.people where name = $1 order by id limit 1`, name).Scan(&person)
-			if errors.Is(err, pgx.ErrNoRows) {
-				err = tx.QueryRow(ctx, `insert into public.people (name) values ($1) returning id::text`, name).Scan(&person)
-			}
-			if err != nil {
-				return translate(err)
-			}
-			if _, err := tx.Exec(ctx, `insert into public.book_people (book_id, person_id, role, ordinal) values ($1, $2, 'author', $3)
-				on conflict do nothing`, book, person, i); err != nil {
-				return translate(err)
-			}
-		}
 	}
 	if n.Work != "" {
 		if _, err := tx.Exec(ctx, `insert into public.work_external_ids (work_id, source, value)
