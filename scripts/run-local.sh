@@ -68,7 +68,7 @@ up() {
   sql -c "alter role supabase_auth_admin with password '$dbpass'; alter role authenticator with password '$dbpass'" >/dev/null
 
   podman run -d --init --name percolate-run-gateway --network "$net" --network-alias gateway \
-    -p "$bind":8441:8441 -p 127.0.0.1:8442:8442 -v "$root/scripts/local-gateway.mjs:/gateway.mjs:ro,z" \
+    -p "$bind":8441:8441 -p 127.0.0.1:"${INBOX_PORT:-8442}":8442 -v "$root/scripts/local-gateway.mjs:/gateway.mjs:ro,z" \
     docker.io/library/node:22-slim node /gateway.mjs >/dev/null
 
   podman run -d --name percolate-run-auth --network "$net" --network-alias auth \
@@ -104,7 +104,7 @@ up() {
 Percolate is running.
   Server address for the app:  http://$host:8440
   Admin page:                  http://$host:8440/admin/
-  Sign-in codes appear at:     http://localhost:8442
+  Sign-in codes appear at:     http://localhost:${INBOX_PORT:-8442}
 OUT
 }
 
