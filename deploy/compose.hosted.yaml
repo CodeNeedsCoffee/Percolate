@@ -1,0 +1,28 @@
+# The Percolate server alone, with a hosted Supabase project for sign-in and data.
+# scripts/deploy-remote.sh hosted sets it up. Same project and volume names as compose.yaml, so a
+# host that switches keeps its books and backups.
+name: percolate
+services:
+  server:
+    image: percolate:local
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    cpus: 2
+    cap_drop: [ALL]
+    ports: ["127.0.0.1:8440:8440"]
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:?}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?}
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-} # only for projects still on a shared secret
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:?} # the project's session pooler, port 5432
+      # encrypted nightly. These sit on the same machine: copy them, and the key, somewhere else.
+      PERCOLATE_BACKUP_DIR: /backups
+      PERCOLATE_BACKUP_KEY: ${BACKUP_KEY:?}
+    volumes:
+      - library:/library
+      - backups:/backups
+volumes:
+  library:
+  backups:

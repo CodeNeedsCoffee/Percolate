@@ -53,6 +53,18 @@ The admin page is at `http://localhost:8440/admin/`. Sign-in emails are not sent
 `http://localhost:8442`. `down` stops it and keeps your data, `reset` deletes it. This is for trying things
 out: it has no HTTPS and doesn't start at boot.
 
+## Run it on your own server, with a Supabase project
+
+`scripts/deploy-remote.sh hosted <ssh host> [settings file]` puts only the Percolate server on a Docker host,
+with your Supabase project doing sign-in and data. The settings file needs `SUPABASE_URL`, `SUPABASE_ANON_KEY`
+and `DATABASE_URL` (the session pooler string), plus `SUPABASE_SERVICE_KEY` and `SUPABASE_JWT_SECRET` if you
+use them. Only those lines are copied to the host's `.env`; without a file, they must already be there.
+Point your server address at the host's port 8440. Running it on a host that had the self-contained stack
+removes that stack's containers and keeps its volumes. It does not move any data.
+
+Email is set in the Supabase dashboard, not on the host: turn on custom SMTP, and change the email templates
+to show `{{ .Token }}` instead of a link.
+
 ## Run it on your own server, without Supabase
 
 `scripts/deploy-remote.sh up <ssh host> <server url> <api url>` copies the whole stack to a Docker host.
@@ -63,7 +75,7 @@ Backups are encrypted with the `BACKUP_KEY` in the host's `.env`; keep a copy of
 
 ### Sending email
 
-Run one of these yourself, in a terminal. It asks for the account on the host, keeps it only in the host's
+For the self-contained stack. Run one of these yourself, in a terminal. It asks for the account on the host, keeps it only in the host's
 `.env`, and restarts sign-in. After updating an older install, run `up` first.
 
 ```
