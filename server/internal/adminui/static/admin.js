@@ -3,7 +3,7 @@
 let server = null;
 let token = sessionStorage.getItem('token');
 let page = 'Overview';
-const PAGES = ['Overview', 'Members', 'Jobs'];
+const PAGES = ['Overview', 'Members', 'Books', 'Jobs'];
 const $ = id => document.getElementById(id);
 
 // all text goes through textContent, so nothing from the server is ever read as markup
@@ -97,11 +97,12 @@ const pages = {
       const up = el('input', { type: 'checkbox', checked: m.can_upload });
       const share = el('input', { type: 'checkbox', checked: m.can_share });
       const invites = el('input', { type: 'number', min: 0, value: m.invite_limit, ariaLabel: 'Invites for ' + m.display_name });
+      const sees = el('input', { type: 'checkbox', checked: m.sees_my_books });
       const save = async () => {
-        await api('/admin/members/' + m.id, { can_upload: up.checked, can_share: share.checked, invite_limit: Number(invites.value) || 0 }, 'PUT');
+        await api('/admin/members/' + m.id, { can_upload: up.checked, can_share: share.checked, invite_limit: Number(invites.value) || 0, sees_my_books: sees.checked }, 'PUT');
         toast('Saved');
       };
-      return row(m.display_name, '@' + m.username + (m.child ? ', child' : ''), el('label', {}, up, ' Upload'), el('label', {}, share, ' Share'), invites, button('Save', save));
+      return row(m.display_name, '@' + m.username + (m.child ? ', child' : ''), el('label', {}, up, ' Upload'), el('label', {}, share, ' Share'), el('label', {}, sees, ' Sees my books'), invites, button('Save', save));
     });
     const out = el('p');
     const invite = button('Create invite', async () => {
@@ -110,6 +111,32 @@ const pages = {
     }, true);
     return [el('h1', { textContent: 'Members' }), list(...rows), el('p', {}, invite), out];
   },
+  async Books() {
+    const files = el('input', { type: 'file', multiple: true, accept: '.m4b,.m4a,.mp3,.flac,.epub,.pdf,.cbz,.cbr', ariaLabel: 'Files of one book' });
+    const title = el('input', { placeholder: 'Title (optional)', ariaLabel: 'Title' });
+    const status = el('p', { role: 'status' });
+    const send = button('Upload as one book', async () => {
+      // parts play in name order, so 2 comes before 10
+      const chosen = [...files.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      if (!chosen.length) return;
+      send.disabled = true;
+      try {
+        let book = '';
+        for (const [i, file] of chosen.entries()) {
+          const made = await upload(file, { title: title.value.trim(), book_id: book },
+            percent => { status.textContent = `${file.name}: ${percent}% (${i + 1} of ${chosen.length})`; });
+          book = book || made;
+        }
+        status.textContent = 'Added. Members see it once you share your books with them.';
+        files.value = title.value = '';
+      } catch (err) {
+        status.textContent = err.message;
+      }
+      send.disabled = false;
+    }, true);
+    return [el('h1', { textContent: 'Books' }), el('p', { textContent: 'Choose every file of one book. Keep this page open while it uploads.' }),
+      el('p', {}, files), el('p', {}, title, ' ', send), status];
+  },
   async Jobs() {
     const o = await api('/admin/overview');
     return [el('h1', { textContent: 'Jobs' }), list(...(o.jobs.length
@@ -117,6 +144,22 @@ const pages = {
       : [row('No jobs yet', '')]))];
   },
 };
+
+// sends one file in pieces and returns the id of the book it ended up in
+async function upload(file, about, progress) {
+  const { id } = await api('/uploads', { name: file.name, size: file.size, ...about });
+  const piece = 8 * 1024 * 1024;
+  for (let at = 0; ; at += piece) {
+    progress(Math.round(100 * at / file.size));
+    const res = await fetch('/api/v1/uploads/' + id, {
+      method: 'PATCH', body: file.slice(at, at + piece),
+      headers: { Authorization: 'Bearer ' + token, 'Upload-Offset': String(at) },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || 'upload failed');
+    if (res.status === 201) return body.book_id;
+  }
+}
 
 async function queue(kind) { await api('/admin/jobs', { kind }); toast('Started'); }
 function go(p) { page = p; render(); }

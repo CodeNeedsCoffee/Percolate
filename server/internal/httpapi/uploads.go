@@ -38,6 +38,8 @@ type upload struct {
 	Owner string `json:"owner"`
 	Name  string `json:"name"`
 	Size  int64  `json:"size"`
+	Book  string `json:"book_id,omitempty"` // add to this book instead of making one
+	Title string `json:"title,omitempty"`
 }
 
 // cleanName keeps a single, harmless path element.
@@ -86,8 +88,10 @@ func (b *busy) release(id string) {
 
 func (a *api) startUpload(w http.ResponseWriter, r *http.Request, u auth.User) {
 	var in struct {
-		Name string `json:"name"`
-		Size int64  `json:"size"`
+		Name  string `json:"name"`
+		Size  int64  `json:"size"`
+		Book  string `json:"book_id"`
+		Title string `json:"title"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -97,6 +101,17 @@ func (a *api) startUpload(w http.ResponseWriter, r *http.Request, u auth.User) {
 	if _, ok := fileTypes[ext]; !ok || len(name) <= len(ext) || in.Size <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that file type isn't supported"})
 		return
+	}
+	if in.Book != "" {
+		owns, err := a.store.OwnsBook(r.Context(), u.ID, in.Book)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if !owns {
+			writeError(w, store.ErrNotFound)
+			return
+		}
 	}
 	room, err := a.store.UploadRoom(r.Context(), u)
 	if err != nil {
@@ -108,7 +123,7 @@ func (a *api) startUpload(w http.ResponseWriter, r *http.Request, u auth.User) {
 		return
 	}
 	id := randomHex(16)
-	meta, _ := json.Marshal(upload{u.ID, name, in.Size})
+	meta, _ := json.Marshal(upload{u.ID, name, in.Size, in.Book, cleanName(in.Title)})
 	if err := errors.Join(a.library.MkdirAll(incoming, 0o750),
 		a.library.WriteFile(incoming+"/"+id+".json", meta, 0o640),
 		a.library.WriteFile(incoming+"/"+id+".part", nil, 0o640)); err != nil {
@@ -200,7 +215,10 @@ func (a *api) finish(r *http.Request, id string, up upload) (string, error) {
 		return "", err
 	}
 	ext := strings.ToLower(path.Ext(up.Name))
-	title := strings.TrimSpace(strings.TrimSuffix(up.Name, path.Ext(up.Name)))
+	title := up.Title
+	if title == "" {
+		title = strings.TrimSpace(strings.TrimSuffix(up.Name, path.Ext(up.Name)))
+	}
 	key, exists, err := a.store.ExistingKey(r.Context(), sum)
 	if err != nil {
 		return "", err
@@ -213,10 +231,16 @@ func (a *api) finish(r *http.Request, id string, up upload) (string, error) {
 			return "", err
 		}
 	}
-	book, err := a.store.AddBook(r.Context(), store.NewUpload{
+	n := store.NewUpload{
 		Owner: up.Owner, Title: title, Kind: fileTypes[ext].kind, Mime: fileTypes[ext].mime,
 		Key: key, Size: up.Size, SHA256: sum,
-	})
+	}
+	book := up.Book
+	if book == "" {
+		book, err = a.store.AddBook(r.Context(), n)
+	} else {
+		err = a.store.AddFile(r.Context(), book, n)
+	}
 	if err != nil {
 		if dir != "" {
 			_ = a.library.RemoveAll(dir)
@@ -224,7 +248,7 @@ func (a *api) finish(r *http.Request, id string, up upload) (string, error) {
 		a.discard(id)
 		return "", err
 	}
-	if dir != "" {
+	if dir != "" && up.Book == "" {
 		// the book's id travels with the folder, so moving it by hand keeps the link
 		meta, _ := json.MarshalIndent(map[string]any{"percolate_id": book, "title": title}, "", "  ")
 		if err := a.library.WriteFile(dir+"/metadata.json", meta, 0o640); err != nil {

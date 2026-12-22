@@ -186,6 +186,38 @@ func (s *Store) AddBook(ctx context.Context, n NewUpload) (book string, err erro
 	return book, translate(tx.Commit(ctx))
 }
 
+// AddFile adds a further file to a book the uploader owns, such as the next part of an audiobook.
+func (s *Store) AddFile(ctx context.Context, book string, n NewUpload) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// the lock keeps two parts from taking the same place
+	if err := tx.QueryRow(ctx, `select id from public.books where id = $1 and owner_id = $2 for update`,
+		book, n.Owner).Scan(new(string)); err != nil {
+		return translate(err)
+	}
+	if _, err := tx.Exec(ctx, `insert into public.media_files (book_id, kind, ordinal, storage_key, mime_type, size_bytes, sha256)
+		values ($1, $2, (select coalesce(max(ordinal) + 1, 0) from public.media_files where book_id = $1 and kind = $2::public.file_kind),
+		$3, $4, $5, $6)`, book, n.Kind, n.Key, n.Mime, n.Size, n.SHA256); err != nil {
+		return translate(err)
+	}
+	// worked out again once every part has been measured
+	if _, err := tx.Exec(ctx, `update public.books set duration_ms = null where id = $1 and $2 = 'audio'`, book, n.Kind); err != nil {
+		return translate(err)
+	}
+	return translate(tx.Commit(ctx))
+}
+
+// OwnsBook says whether the book is this person's and can take more files.
+func (s *Store) OwnsBook(ctx context.Context, user, book string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `select exists (select 1 from public.books
+		where id::text = $1 and owner_id = $2 and deleted_at is null)`, book, user).Scan(&ok)
+	return ok, err
+}
+
 // Join creates the profile of a newly signed-up user and uses up their invite, together or not
 // at all. It returns who invited them.
 func (s *Store) Join(ctx context.Context, user, code, username, name string) (inviter string, err error) {
@@ -309,15 +341,18 @@ type Member struct {
 	CanUpload   bool   `json:"can_upload"`
 	CanShare    bool   `json:"can_share"`
 	Invites     int    `json:"invite_limit"`
+	SeesMine    bool   `json:"sees_my_books"` // the asking admin shares all their books with them
 }
 
 // Members lists everyone. Callers check the request is an admin's first.
-func (s *Store) Members(ctx context.Context) ([]Member, error) {
+func (s *Store) Members(ctx context.Context, asking string) ([]Member, error) {
 	rows, err := s.pool.Query(ctx, `select p.id::text, p.username, p.display_name,
 		exists (select 1 from private.staff x where x.user_id = p.id),
 		exists (select 1 from public.account_limits l where l.user_id = p.id),
-		coalesce(m.can_upload, false), coalesce(m.can_share, false), coalesce(m.invite_limit, 0)
-		from public.profiles p left join public.member_permissions m on m.user_id = p.id order by p.display_name`)
+		coalesce(m.can_upload, false), coalesce(m.can_share, false), coalesce(m.invite_limit, 0),
+		exists (select 1 from public.library_access a join public.libraries l on l.id = a.library_id
+			where l.all_books and l.owner_id = $1 and a.person_id = p.id)
+		from public.profiles p left join public.member_permissions m on m.user_id = p.id order by p.display_name`, asking)
 	if err != nil {
 		return nil, err
 	}
@@ -333,6 +368,25 @@ func (s *Store) SetPermissions(ctx context.Context, u auth.User, member string, 
 		_, err := tx.Exec(ctx, `select public.set_member_permissions($1, $2, $3, $4)`, member, upload, share, invites)
 		return err
 	})
+}
+
+// ShareAll starts or stops sharing all of an admin's books with a member. It is done with the
+// server's own role, since an admin need not be able to see the member's profile as a friend.
+// The database still checks the sharing permission. Callers check the request is an admin's first.
+func (s *Store) ShareAll(ctx context.Context, owner, member string, on bool) error {
+	if !on {
+		_, err := s.pool.Exec(ctx, `delete from public.library_access a using public.libraries l
+			where l.id = a.library_id and l.all_books and l.owner_id = $1 and a.person_id = $2`, owner, member)
+		return translate(err)
+	}
+	if _, err := s.pool.Exec(ctx, `insert into public.libraries (owner_id, name, all_books) values ($1, 'All my books', true)
+		on conflict (owner_id) where all_books do nothing`, owner); err != nil {
+		return translate(err)
+	}
+	_, err := s.pool.Exec(ctx, `insert into public.library_access (library_id, person_id)
+		select id, $2::uuid from public.libraries where owner_id = $1 and all_books and $1::uuid <> $2::uuid
+		on conflict do nothing`, owner, member)
+	return translate(err)
 }
 
 // CreateInvite returns a new single-use code.

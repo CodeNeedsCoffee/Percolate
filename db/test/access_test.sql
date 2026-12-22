@@ -416,3 +416,31 @@ reset role;
 insert into books (id, title) values ('20000000-0000-0000-0000-0000000000f2', 'Loose');
 select pg_temp.check((select work_id is not null from books where id = '20000000-0000-0000-0000-0000000000f2'),
   'a book added without a work gets one');
+
+-- ---------- share all my books (023) ----------
+reset role;
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000e8'), ('00000000-0000-0000-0000-0000000000e9');
+insert into profiles (id, username, display_name) values
+ ('00000000-0000-0000-0000-0000000000e8', 'owner23', 'Owner'), ('00000000-0000-0000-0000-0000000000e9', 'newcomer', 'Newcomer');
+insert into member_permissions values ('00000000-0000-0000-0000-0000000000e8', true, true, 0);
+insert into books (id, owner_id, title) values
+ ('20000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000e8', 'Before');
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000e8","aal":"aal1","role":"authenticated"}', false);
+insert into libraries (id, owner_id, name, all_books) values
+ ('30000000-0000-0000-0000-0000000000aa', auth.uid(), 'All my books', true);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000e9","aal":"aal1","role":"authenticated"}', false);
+select pg_temp.check((select count(*) from books where title in ('Before', 'After')) = 0, 'not shared yet');
+reset role;
+insert into library_access (library_id, person_id) values
+ ('30000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000e9');
+insert into books (id, owner_id, title) values
+ ('20000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000e8', 'After');
+set role authenticated;
+select pg_temp.check((select count(*) from books where title in ('Before', 'After')) = 2, 'sharing all books covers later ones');
+reset role;
+insert into book_rules (book_id, person_id, allow) values
+ ('20000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000e9', false);
+set role authenticated;
+select pg_temp.check((select count(*) from books where title in ('Before', 'After')) = 1, 'a book rule still hides one');
+reset role;

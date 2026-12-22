@@ -228,7 +228,7 @@ func (a *api) cover(w http.ResponseWriter, r *http.Request, u auth.User) {
 }
 
 func (a *api) members(w http.ResponseWriter, r *http.Request, u auth.User) {
-	m, err := a.store.Members(r.Context())
+	m, err := a.store.Members(r.Context(), u.ID)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -238,9 +238,10 @@ func (a *api) members(w http.ResponseWriter, r *http.Request, u auth.User) {
 
 func (a *api) setMember(w http.ResponseWriter, r *http.Request, u auth.User) {
 	var in struct {
-		Upload  bool `json:"can_upload"`
-		Share   bool `json:"can_share"`
-		Invites int  `json:"invite_limit"`
+		Upload  bool  `json:"can_upload"`
+		Share   bool  `json:"can_share"`
+		Invites int   `json:"invite_limit"`
+		Sees    *bool `json:"sees_my_books"` // left alone when absent
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -248,6 +249,12 @@ func (a *api) setMember(w http.ResponseWriter, r *http.Request, u auth.User) {
 	if err := a.store.SetPermissions(r.Context(), u, r.PathValue("id"), in.Upload, in.Share, in.Invites); err != nil {
 		writeError(w, err)
 		return
+	}
+	if in.Sees != nil {
+		if err := a.store.ShareAll(r.Context(), u.ID, r.PathValue("id"), *in.Sees); err != nil {
+			writeError(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
