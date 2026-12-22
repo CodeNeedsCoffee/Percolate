@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the end-to-end tests on a remote Docker host (the one the server will live on), then removes
-# everything it started. Usage: scripts/zimablade-test.sh ssh-host
+# everything it started. Usage: scripts/remote-test.sh ssh-host
 set -euo pipefail
 cd "$(dirname "$0")/.."
 host="${1:?usage: $0 ssh-host}"
