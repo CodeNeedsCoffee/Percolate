@@ -44,6 +44,11 @@ select pg_temp.login('a');
 select set_config('test.tandem', start_tandem('20000000-0000-0000-0000-00000000000a','00000000-0000-0000-0000-00000000000b')::text, false);
 select set_config('test.jam', start_jam('20000000-0000-0000-0000-00000000000a')::text, false);
 select invite_to_jam(current_setting('test.jam')::uuid, '00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from notifications where event in ('jam.invite','tandem.invite')) = 0, 'the sender gets no notice of their own invitation');
+select pg_temp.check((select count(*) from notifications where event = 'friend.accepted') = 1, 'accepting a friend tells the asker');
+select pg_temp.login('b');
+select pg_temp.check((select count(*) from notifications where event in ('friend.request','jam.invite','tandem.invite')) = 3, 'the invited person is told');
+select pg_temp.login('a');
 
 select pg_temp.login('b');
 select pg_temp.check((select count(*) from progress) = 0, 'an unaccepted tandem shows nothing');
