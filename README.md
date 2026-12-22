@@ -53,6 +53,13 @@ The admin page is at `http://localhost:8440/admin/`. Sign-in emails are not sent
 `http://localhost:8442`. `down` stops it and keeps your data, `reset` deletes it. This is for trying things
 out: it has no HTTPS and doesn't start at boot.
 
+## Run it on your own server, without Supabase
+
+`scripts/deploy-remote.sh up <ssh host> <server url> <api url>` copies the whole stack to a Docker host.
+Point the first address at its port 8440 and the second at 8441 with a tunnel or reverse proxy on that host.
+No email is sent: read sign-in codes on the host's port 8442, for example through `ssh -L 8442:localhost:8442`.
+Backups are encrypted with the `BACKUP_KEY` in the host's `.env`; keep a copy of it elsewhere.
+
 ## License
 
 [AGPL-3.0](LICENSE)

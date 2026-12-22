@@ -1,0 +1,88 @@
+# A self-contained Percolate: its own database and sign-in service instead of a Supabase project.
+# scripts/deploy-remote.sh sets it up. Every port is bound to this host's loopback, to sit behind
+# a tunnel or reverse proxy that runs on the same machine.
+name: percolate
+x-run: &run
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+services:
+  db:
+    <<: *run
+    image: supabase/postgres:17.6.1.143
+    mem_limit: 1g
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+      PGCTLTIMEOUT: "900"
+    volumes: [db:/var/lib/postgresql/data]
+  gateway:
+    <<: *run
+    image: node:22-slim
+    init: true
+    user: node
+    mem_limit: 256m
+    command: ["node", "/gateway.mjs"]
+    volumes: ["./gateway.mjs:/gateway.mjs:ro"]
+    ports:
+      - "127.0.0.1:8441:8441" # sign-in and data, the address apps call
+      - "127.0.0.1:8442:8442" # sign-in codes: never put this behind the tunnel
+  auth:
+    <<: *run
+    image: supabase/gotrue:v2.180.0
+    mem_limit: 256m
+    environment:
+      GOTRUE_DB_DRIVER: postgres
+      DATABASE_URL: postgres://supabase_auth_admin:${DB_PASSWORD}@db:5432/postgres?search_path=auth
+      GOTRUE_API_HOST: 0.0.0.0
+      PORT: "9999"
+      API_EXTERNAL_URL: ${API_URL:?}/auth/v1
+      GOTRUE_SITE_URL: ${API_URL}
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?}
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ISSUER: ${API_URL}/auth/v1
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      # no mail leaves this machine; codes show on the gateway's inbox page
+      GOTRUE_SMTP_HOST: gateway
+      GOTRUE_SMTP_PORT: "2525"
+      GOTRUE_SMTP_ADMIN_EMAIL: percolate@percolate.test
+      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://gateway:8441/templates/code.html
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://gateway:8441/templates/code.html
+      GOTRUE_MAILER_OTP_EXP: "600"
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "30"
+      GOTRUE_RATE_LIMIT_HEADER: ${CLIENT_IP_HEADER:-cf-connecting-ip}
+  rest:
+    <<: *run
+    image: postgrest/postgrest:v13.0.4
+    mem_limit: 256m
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${DB_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+  server:
+    <<: *run
+    image: percolate:local
+    mem_limit: 1g
+    cpus: 2
+    cap_drop: [ALL]
+    ports: ["127.0.0.1:8440:8440"]
+    environment:
+      SUPABASE_URL: ${API_URL}
+      SUPABASE_ANON_KEY: ${ANON_KEY:?}
+      SUPABASE_JWT_SECRET: ${JWT_SECRET}
+      SUPABASE_SERVICE_KEY: ${SERVICE_KEY:?}
+      DATABASE_URL: postgres://supabase_admin:${DB_PASSWORD}@db:5432/postgres
+      # encrypted nightly. These sit on the same machine: copy them, and the key, somewhere else.
+      PERCOLATE_BACKUP_DIR: /backups
+      PERCOLATE_BACKUP_KEY: ${BACKUP_KEY:?}
+    volumes:
+      - library:/library
+      - backups:/backups
+volumes:
+  db:
+  library:
+  backups:
