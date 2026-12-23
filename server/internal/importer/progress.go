@@ -192,9 +192,16 @@ func Progress(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string, name
 
 	for name, ids := range collections {
 		var list string
-		err := tx.QueryRow(ctx, `select id::text from public.playlists where user_id = $1 and name = $2`, owner, name).Scan(&list)
+		// a playlist called "To be read" becomes the person's list of that name
+		kind := "shelf"
+		if strings.EqualFold(strings.TrimSpace(name), "to be read") {
+			kind = "tbr"
+		}
+		err := tx.QueryRow(ctx, `select id::text from public.playlists where user_id = $1
+			and (($3 = 'tbr' and kind = 'tbr') or ($3 = 'shelf' and name = $2))`, owner, name, kind).Scan(&list)
 		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `insert into public.playlists (user_id, name) values ($1, $2) returning id::text`, owner, name).Scan(&list)
+			err = tx.QueryRow(ctx, `insert into public.playlists (user_id, name, kind) values ($1, $2, $3) returning id::text`,
+				owner, name, kind).Scan(&list)
 		}
 		if err != nil {
 			return rep, err

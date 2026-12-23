@@ -52,7 +52,7 @@ const osAppend = os.O_WRONLY | os.O_APPEND
 // the background worker, for work an app can ask for directly.
 func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, admin *accounts.Admin, bg ...*worker.Worker) http.Handler {
 	a := &api{store: s, auth: v, library: library, limit: streams.New(max(c.MaxStreams, 1)),
-		links: links{m: map[string]link{}}, busy: busy{m: map[string]bool{}},
+		links: newLinks(c.BackupKey, c.DatabaseURL), busy: busy{m: map[string]bool{}},
 		accounts: admin, throttle: throttle{m: map[string][]time.Time{}},
 		backupDir: c.BackupDir, backupKey: c.BackupKey}
 	mux := http.NewServeMux()

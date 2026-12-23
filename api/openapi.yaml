@@ -4,7 +4,7 @@ info:
   version: "1"
   description: >
     Files, uploads and server jobs. Accounts and social data go straight to Supabase and are not part of this
-    API. Operations marked x-status: planned are agreed but not implemented.
+    API: the README lists the database calls apps make. Operations marked x-status: planned are agreed but not implemented.
 servers:
   - url: /api/v1
 security:
@@ -59,10 +59,10 @@ paths:
     get: { x-status: planned, summary: A book's files, with whether access is owned or lent, responses: { "200": { description: Files } } }
   /files/{id}/link:
     parameters: [{ $ref: "#/components/parameters/id" }]
-    post: { x-status: planned, summary: A short-lived streaming address for one file, responses: { "200": { description: Link } } }
+    post: { summary: "A streaming address for one file, good for 12 hours, restarts included", responses: { "200": { description: Link } } }
   /stream/{token}:
     parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-    get: { security: [], x-status: planned, summary: File bytes with range requests, responses: { "206": { description: Part of the file } } }
+    get: { security: [], summary: File bytes with range requests, responses: { "206": { description: Part of the file } } }
   /books/{id}/cover:
     parameters: [{ $ref: "#/components/parameters/id" }]
     get: { x-status: planned, summary: Cover image, responses: { "200": { description: Image } } }

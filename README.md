@@ -9,7 +9,7 @@ A self-hosted server for audiobooks, ebooks and comics, with reading together bu
 together, shared highlights and wish lists. It's made to work with the Steeped app.
 
 **Status: early, not ready for real use.** The server runs: invite-only sign-in, uploads, streaming, an
-Audiobookshelf import, backups and a small admin screen. The apps can't use it yet.
+Audiobookshelf import, backups and a small admin screen. Steeped support is in progress and not yet released.
 
 ## Run it
 
@@ -191,6 +191,51 @@ write only to its own temporary folder (an importer: the folder it fills). **Som
 don't have it. There, approved plugins still run, with the server's own access to files: they can read and
 change the library and read the Firebase key file.** The admin page says when this is so. Add only plugins you
 trust, and keep a plugin's own passwords in its folder.
+
+## For apps: database calls
+
+Accounts and social data go straight to Supabase (`/rest/v1`), as the signed-in person. [`api/openapi.yaml`](api/openapi.yaml)
+covers the server's own routes. This lists the calls added for lists, finishing and privacy.
+
+### To be read and shelves
+
+Both are rows in `playlists`, with their books in `playlist_items (playlist_id, book_id, ordinal, added_at)`.
+`playlists.kind` is `shelf` or `tbr`. Each person has at most one `tbr` list: find it by `kind`, never by name.
+
+- **Read in order:** `playlists?select=id,name,scope,kind,playlist_items(book_id,ordinal,added_at)`
+  `&playlist_items.order=ordinal`. Places are unique and increase, but need not start at 0 or be consecutive.
+- **`rpc/to_be_read`** `{p_book, p_on = true, p_top = false}` returns the list's id. It makes the list on first
+  use (private), adds at the end or the top, or removes. Adding twice changes nothing.
+- **`rpc/reorder_playlist`** `{p_playlist, p_books: [ids in order]}`, for any list of yours. Books left out
+  keep their order, after the listed ones.
+- **Adding to a shelf** is still an insert into `playlist_items`. The server chooses `ordinal` (the end), so
+  whatever is sent is ignored.
+- **Removing** is still a delete. Renaming and sharing are `PATCH playlists` of `name` or `scope`; no other
+  column can be changed.
+- A book **leaves the to-be-read list when finished** (any edition of the same work). Starting it keeps it.
+- On someone else's list you see only the books you may read yourself.
+
+### Finished and start over
+
+- **`rpc/set_finished`** `{p_book, p_finished = true}`. Finished sets `progress.finished_at`. Not finished clears
+  it, and moves a place at 99% or more back to the start.
+- **`rpc/start_over`** `{p_book}`: back to the start and not finished.
+
+### Circles
+
+The owner may now `PATCH group_books` `starts_on` and `ends_on`.
+
+### Titles, authors and series
+
+`works`, `people`, `series` and `work_external_ids` return a row only if you may read a book that has it, or
+meet it in something shared with you (review, wish list, circle, progress, tandem). A child never gets the
+title of a book over their limit. So an embedded `works(title)` or `people(name)` can be `null`: show the row
+without it. Writing a review, wish, post or circle book for a work you can't see is refused.
+
+### Streaming addresses
+
+`POST /api/v1/files/{id}/link` gives an address good for 12 hours that now **survives a server restart**. When it
+answers 404 ("this link has expired"), ask for a new one and carry on.
 
 ## License
 

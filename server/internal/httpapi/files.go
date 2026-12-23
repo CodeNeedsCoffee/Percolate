@@ -1,10 +1,15 @@
 package httpapi
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
@@ -13,37 +18,51 @@ import (
 const linkLife = 12 * time.Hour
 
 type link struct {
-	user    auth.User
-	file    string
-	expires time.Time
+	User    auth.User `json:"u"`
+	File    string    `json:"f"`
+	Expires int64     `json:"e"`
 }
 
-// links are the short-lived streaming addresses. They live in memory, so a restart ends them
-// and apps simply ask again.
-type links struct {
-	mu sync.Mutex
-	m  map[string]link
-}
+// links are the short-lived streaming addresses. The address itself holds who and what it is
+// for, sealed with a key made from the server's settings, so it still works after a restart.
+// Access is checked again on every request.
+type links struct{ seal cipher.AEAD }
 
-func (l *links) add(u auth.User, file string) (string, time.Time) {
-	token := randomHex(24)
-	expires := time.Now().Add(linkLife)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for k, v := range l.m {
-		if time.Now().After(v.expires) {
-			delete(l.m, k)
-		}
+func newLinks(secrets ...string) links {
+	sum := sha256.Sum256([]byte("percolate stream address\x00" + strings.Join(secrets, "\x00")))
+	if strings.Join(secrets, "") == "" {
+		sum = sha256.Sum256([]byte(randomHex(32))) // nothing lasting to make it from
 	}
-	l.m[token] = link{u, file, expires}
-	return token, expires
+	block, err := aes.NewCipher(sum[:])
+	if err != nil {
+		panic(err) // only a wrong key length fails, and a digest is always right
+	}
+	seal, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		panic(err)
+	}
+	return links{seal}
 }
 
-func (l *links) get(token string) (link, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	v, ok := l.m[token]
-	return v, ok && time.Now().Before(v.expires)
+func (l links) add(u auth.User, file string) (string, time.Time, error) {
+	expires := time.Now().Add(linkLife)
+	plain, err := json.Marshal(link{u, file, expires.Unix()})
+	if err != nil {
+		return "", expires, err
+	}
+	return base64.RawURLEncoding.EncodeToString(l.seal.Seal(nil, nil, plain, nil)), expires, nil
+}
+
+func (l links) get(token string) (v link, ok bool) {
+	sealed, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return v, false
+	}
+	plain, err := l.seal.Open(nil, nil, sealed, nil)
+	if err != nil || json.Unmarshal(plain, &v) != nil {
+		return v, false
+	}
+	return v, time.Now().Unix() < v.Expires
 }
 
 func randomHex(n int) string {
@@ -69,7 +88,11 @@ func (a *api) fileLink(w http.ResponseWriter, r *http.Request, u auth.User) {
 		writeError(w, err)
 		return
 	}
-	token, expires := a.links.add(u, f.ID)
+	token, expires, err := a.links.add(u, f.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"url": "/api/v1/stream/" + token, "expires_at": expires.UTC()})
 }
 
@@ -80,13 +103,13 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "this link has expired"})
 		return
 	}
-	f, err := a.store.ReadableFile(r.Context(), l.user, l.file)
+	f, err := a.store.ReadableFile(r.Context(), l.User, l.File)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	a.applySettings()
-	ctx, done, ok := a.limit.Start(r.Context(), l.user.ID, f.ID)
+	ctx, done, ok := a.limit.Start(r.Context(), l.User.ID, f.ID)
 	if !ok {
 		w.Header().Set("Retry-After", "30")
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the server is at its limit; try again soon or download the book"})
@@ -106,7 +129,7 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", f.Mime)
 	w.Header().Set("Cache-Control", "private, no-store")
-	http.ServeContent(&stoppable{w, ctx.Done(), func(n int) { a.limit.Sent(l.user.ID, f.ID, n) }}, r, "", info.ModTime(), file)
+	http.ServeContent(&stoppable{w, ctx.Done(), func(n int) { a.limit.Sent(l.User.ID, f.ID, n) }}, r, "", info.ModTime(), file)
 }
 
 // stoppable ends a response when the limiter takes its place away.
