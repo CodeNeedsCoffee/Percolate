@@ -4,6 +4,7 @@ package streams
 
 import (
 	"context"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -27,6 +28,8 @@ type Limiter struct {
 	now func() time.Time
 	mu  sync.Mutex
 	on  map[key]*entry
+	// last is when anything was last asked for or sent
+	last time.Time
 }
 
 // New allows max streams at once.
@@ -54,7 +57,7 @@ func (l *Limiter) Start(ctx context.Context, user, file string) (context.Context
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	e.open++
-	e.seen = now
+	e.seen, l.last = now, now
 	e.cancels[&cancel] = struct{}{}
 	return ctx, func() {
 		l.mu.Lock()
@@ -63,6 +66,7 @@ func (l *Limiter) Start(ctx context.Context, user, file string) (context.Context
 		delete(e.cancels, &cancel)
 		e.open--
 		e.seen = l.now()
+		l.last = e.seen
 	}, true
 }
 
@@ -91,7 +95,19 @@ func (l *Limiter) Sent(user, file string, n int) {
 	if e := l.on[key{user, file}]; e != nil {
 		e.bytes += int64(n)
 		e.seen = l.now()
+		l.last = e.seen
 	}
+}
+
+// IdleFor is how long it has been since any stream asked for or was sent something. A player
+// that is paused, with its connection still open, counts as idle.
+func (l *Limiter) IdleFor() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.last.IsZero() {
+		return time.Duration(math.MaxInt64)
+	}
+	return l.now().Sub(l.last)
 }
 
 // SetMax changes the limit; streams already playing carry on.

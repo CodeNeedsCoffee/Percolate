@@ -130,7 +130,8 @@ add `steeped://app/percolate` to the allowed redirect URLs.
 **Backups are off until you turn them on.** Set `PERCOLATE_BACKUP_DIR` and `PERCOLATE_BACKUP_KEY` to give them a
 place, then switch on "Back up every night" on the admin page. Nothing else turns it on, and a server updated from
 before the switch starts with it off. "Back up now" makes one backup on this machine whenever you press it; the
-hook and backup plugins run only while the switch is on. A backup is an encrypted dump of
+hook and backup plugins run only while the switch is on. A backup stops copying, and freezes its plugins, while anybody
+is streaming, and carries on 5 minutes after the last of it. A backup is an encrypted dump of
 the database (the last 30 are kept) and an encrypted copy of every library file that has none yet. A copy is
 removed 30 days after its file is permanently deleted. A failed backup is tried again an hour later, three times
 in all, and admins are told.

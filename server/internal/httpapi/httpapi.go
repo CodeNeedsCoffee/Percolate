@@ -46,6 +46,9 @@ type api struct {
 	services   services
 }
 
+// Players fetch ahead in pieces, so a backup waits this long after the last one.
+const quietBeforeBackup = 5 * time.Minute
+
 const osAppend = os.O_WRONLY | os.O_APPEND
 
 // New returns the handler for every route. Without a store only the public routes exist. bg is
@@ -55,6 +58,10 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		links: newLinks(c.BackupKey, c.DatabaseURL), busy: busy{m: map[string]bool{}},
 		accounts: admin, throttle: throttle{m: map[string][]time.Time{}},
 		backupDir: c.BackupDir, backupKey: c.BackupKey}
+	if len(bg) > 0 && bg[0] != nil {
+		// backups wait for listeners; set before the worker is started
+		bg[0].Listening = func() bool { return a.limit.IdleFor() < quietBeforeBackup }
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		if s != nil {

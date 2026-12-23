@@ -70,12 +70,16 @@ func (w *Worker) Approved(ctx context.Context, kind string) ([]plugin.Plugin, er
 
 // RunPlugin runs one with a fresh folder of its own, removed afterwards.
 func (w *Worker) RunPlugin(ctx context.Context, p plugin.Plugin, in, out any, read ...string) error {
+	return runPlugin(ctx, w.Plugins.Runner, p, in, out, read...)
+}
+
+func runPlugin(ctx context.Context, r plugin.Runner, p plugin.Plugin, in, out any, read ...string) error {
 	work, err := os.MkdirTemp("", "plugin-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(work)
-	return w.Plugins.Runner.Run(ctx, p, in, out, work, read...)
+	return r.Run(ctx, p, in, out, work, read...)
 }
 
 // copyElsewhere hands the finished, encrypted backup folder to each backup plugin.
@@ -84,9 +88,11 @@ func (w *Worker) copyElsewhere(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	r := w.Plugins.Runner
+	r.Hold = w.Listening // the upload freezes while somebody is streaming
 	var failures []error
 	for _, p := range plugins {
-		if err := w.RunPlugin(ctx, p, map[string]any{"event": "backup", "dir": w.BackupDir}, nil, w.BackupDir); err != nil {
+		if err := runPlugin(ctx, r, p, map[string]any{"event": "backup", "dir": w.BackupDir}, nil, w.BackupDir); err != nil {
 			failures = append(failures, err)
 		}
 	}

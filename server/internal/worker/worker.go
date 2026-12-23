@@ -43,6 +43,8 @@ type Worker struct {
 	KindleMaxMB int
 	Push        *push.Client // nil turns push off
 	Plugins     Plugins
+	// Listening says whether somebody is streaming now; a backup waits for them. nil is never.
+	Listening func() bool
 
 	converting sync.Mutex
 }
@@ -277,6 +279,11 @@ func (w *Worker) backup(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return detail, err
 	}
+	if on {
+		if err := w.waitForQuiet(ctx); err != nil {
+			return detail, err
+		}
+	}
 	if on && w.Hook != "" {
 		if msg, err := exec.CommandContext(ctx, w.Hook, w.BackupDir).CombinedOutput(); err != nil {
 			return detail, fmt.Errorf("the backup was made, but copying it elsewhere failed: %s", strings.TrimSpace(string(msg)))
@@ -464,7 +471,7 @@ func (w *Worker) copyBooks(ctx context.Context, out *os.Root) (copied, missing i
 			missing++ // a scan says which book
 			continue
 		}
-		err = w.seal(out, name, src)
+		err = w.seal(out, name, &yielding{ctx, w, src})
 		src.Close()
 		if err != nil {
 			return copied, missing, err
@@ -475,6 +482,39 @@ func (w *Worker) copyBooks(ctx context.Context, out *os.Root) (copied, missing i
 		}
 	}
 	return copied, missing, nil
+}
+
+var quietCheck = 5 * time.Second
+
+// waitForQuiet returns once nobody is streaming.
+func (w *Worker) waitForQuiet(ctx context.Context) error {
+	if w.Listening == nil || !w.Listening() {
+		return ctx.Err()
+	}
+	slog.Info("backup paused while somebody is listening")
+	for w.Listening() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(quietCheck):
+		}
+	}
+	slog.Info("backup carrying on")
+	return nil
+}
+
+// yielding is a file being copied for a backup, which stops while somebody is streaming.
+type yielding struct {
+	ctx context.Context
+	w   *Worker
+	r   io.Reader
+}
+
+func (y *yielding) Read(p []byte) (int, error) {
+	if err := y.w.waitForQuiet(y.ctx); err != nil {
+		return 0, err
+	}
+	return y.r.Read(p)
 }
 
 func (w *Worker) writeIndex(out *os.Root, list string) error {

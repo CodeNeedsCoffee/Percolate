@@ -132,6 +132,43 @@ func digest(dir string) (string, error) {
 type Runner struct {
 	// Self is this program, which confines the plugin before starting it.
 	Self []string
+	// Hold, when set, is asked every so often: while it says yes the plugin is frozen. Time
+	// spent frozen doesn't count against the plugin's limit.
+	Hold func() bool
+}
+
+var holdEvery = 2 * time.Second
+
+var errTooSlow = errors.New("took too long")
+
+// watch freezes and thaws a plugin's process group, and ends it when it has had its time.
+func (r Runner) watch(ctx context.Context, group int, limit time.Duration, stop context.CancelCauseFunc) {
+	tick := time.NewTicker(min(holdEvery, limit))
+	defer tick.Stop()
+	held, last := false, time.Now()
+	for {
+		if hold := r.Hold != nil && r.Hold(); hold != held {
+			held = hold
+			signal := syscall.SIGCONT
+			if hold {
+				signal = syscall.SIGSTOP
+			}
+			_ = syscall.Kill(-group, signal)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			if !held {
+				limit -= now.Sub(last)
+			}
+			last = now
+			if limit <= 0 {
+				stop(errTooSlow)
+				return
+			}
+		}
+	}
 }
 
 const maxAnswer = 1 << 20
@@ -161,8 +198,8 @@ func (r Runner) Run(ctx context.Context, p Plugin, in, out any, work string, rea
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, Kinds[p.Kind])
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	args := append(append([]string{}, r.Self[1:]...), p.exec, work, confine, p.dir)
 	cmd := exec.CommandContext(ctx, r.Self[0], append(args, read...)...)
 	cmd.Env = []string{}
@@ -173,11 +210,21 @@ func (r Runner) Run(ctx context.Context, p Plugin, in, out any, work string, rea
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
-	err = cmd.Run()
+	if err = cmd.Start(); err == nil {
+		done := make(chan struct{})
+		watching, unwatch := context.WithCancel(ctx)
+		go func() {
+			defer close(done)
+			r.watch(watching, cmd.Process.Pid, Kinds[p.Kind], cancel)
+		}()
+		err = cmd.Wait()
+		unwatch()
+		<-done // no signal is sent once the group may be gone
+	}
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // nothing is left running
 	}
-	if ctx.Err() == context.DeadlineExceeded {
+	if context.Cause(ctx) == errTooSlow {
 		return fmt.Errorf("%s took too long", p.Slug)
 	}
 	if err != nil {
