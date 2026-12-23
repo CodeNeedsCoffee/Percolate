@@ -26,6 +26,14 @@ services:
       PERCOLATE_CONTACT: ${PERCOLATE_CONTACT:-}
       FIREBASE_SERVICE_ACCOUNT_FILE: ${FIREBASE_SERVICE_ACCOUNT_PATH:+/secrets/firebase.json}
       PERCOLATE_PLUGIN_DIR: ${PERCOLATE_PLUGIN_PATH:+/plugins}
+    healthcheck: # unhealthy when it can't reach its database
+      test: ["CMD", "percolate", "healthcheck"]
+      interval: 1m
+      timeout: 10s
+      start_period: 5m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
     volumes:
       - ${PERCOLATE_LIBRARY_PATH:?set PERCOLATE_LIBRARY_PATH in .env}:/library
       - ${PERCOLATE_BACKUP_PATH:-percolate-backups}:/backups

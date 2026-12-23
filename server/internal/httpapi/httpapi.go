@@ -56,7 +56,15 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		accounts: admin, throttle: throttle{m: map[string][]time.Time{}},
 		backupDir: c.BackupDir, backupKey: c.BackupKey}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		if s != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			if s.Pool().Ping(ctx) != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "the database can't be reached"})
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	// what an app needs before anyone signs in; all of it is safe to publish

@@ -8,9 +8,12 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,6 +56,8 @@ const lastNight = `(select t - case when t > now() then interval '1 day' else in
 
 // Run works until the context ends.
 func (w *Worker) Run(ctx context.Context) {
+	// "I'm up" has its own clock: a long copy must not look like an outage
+	go w.beat(ctx)
 	// a restart leaves no job half running
 	_, _ = w.DB.Exec(ctx, `update public.jobs set status = 'failed', error = 'the server restarted', finished_at = now() where status = 'running'`)
 	tick := time.NewTicker(time.Minute)
@@ -69,14 +74,34 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
+func (w *Worker) beat(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		if _, err := w.DB.Exec(ctx, `select private.server_heartbeat()`); err != nil && ctx.Err() == nil {
+			slog.Warn("could not report that the server is up", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 // Once does everything that is due.
 func (w *Worker) Once(ctx context.Context) error {
 	if _, err := w.DB.Exec(ctx, `select private.server_heartbeat()`); err != nil {
 		return err
 	}
 	if w.BackupDir != "" {
-		if _, err := w.DB.Exec(ctx, `insert into public.jobs (kind) select 'backup'
-			where not exists (select 1 from public.jobs where kind = 'backup' and created_at >= `+lastNight+`)`); err != nil {
+		// one a night, and if it fails, again an hour later, three tries in all
+		if _, err := w.DB.Exec(ctx, `with tonight as (select status, finished_at from public.jobs
+				where kind = 'backup' and created_at >= `+lastNight+`)
+			insert into public.jobs (kind) select 'backup'
+			where not exists (select 1 from tonight where status <> 'failed')
+			  and (select count(*) from tonight) < 3
+			  and not exists (select 1 from tonight where finished_at > now() - interval '1 hour')`); err != nil {
 			return err
 		}
 	}
@@ -137,9 +162,7 @@ func (w *Worker) measure(ctx context.Context) error {
 	for _, file := range files {
 		var ms int64 // stays 0 for unreadable files, so they aren't retried forever
 		if src, err := w.Library.Open(file.key); err == nil {
-			cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "/proc/self/fd/3")
-			cmd.ExtraFiles = []*os.File{src} // ffprobe reads only the file we opened inside the library
-			out, err := cmd.Output()
+			out, err := probe(ctx, src)
 			src.Close()
 			if seconds, perr := strconv.ParseFloat(strings.TrimSpace(string(out)), 64); err == nil && perr == nil && seconds > 0 {
 				ms = int64(seconds * 1000)
@@ -153,6 +176,19 @@ func (w *Worker) measure(ctx context.Context) error {
 		select book_id, sum(duration_ms) total from public.media_files where kind = 'audio'
 		group by book_id having bool_and(duration_ms > 0)) d where b.id = d.book_id and b.duration_ms is null`)
 	return err
+}
+
+// probe runs ffprobe on a file somebody uploaded: it gets a minute, none of the server's
+// settings or keys, and may open nothing but the file it was handed.
+func probe(ctx context.Context, src *os.File) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+		"-show_entries", "format=duration", "-of", "csv=p=0", "/proc/self/fd/3")
+	cmd.ExtraFiles = []*os.File{src}
+	cmd.Env = []string{}
+	cmd.WaitDelay = 5 * time.Second
+	return cmd.Output()
 }
 
 func (w *Worker) job(ctx context.Context, id, kind string) (map[string]any, error) {
@@ -201,56 +237,109 @@ func (w *Worker) removeFiles(ctx context.Context) error {
 	return nil
 }
 
-// backup writes an encrypted database dump every time, and copies new or changed library files
-// once a week.
+// backup writes an encrypted database dump and copies library files that have no copy yet.
 func (w *Worker) backup(ctx context.Context) (map[string]any, error) {
-	if w.BackupDir == "" {
-		return nil, errors.New("no backup folder is set")
+	name, err := w.BackupDatabase(ctx)
+	if err != nil {
+		return nil, err
 	}
 	out, err := os.OpenRoot(w.BackupDir)
 	if err != nil {
 		return nil, err
 	}
 	defer out.Close()
+	copied, missing, err := w.copyBooks(ctx, out)
+	detail := map[string]any{"database": name, "books_copied": copied, "books_missing": missing}
+	if err != nil {
+		return detail, err
+	}
+	if w.Hook != "" {
+		if msg, err := exec.CommandContext(ctx, w.Hook, w.BackupDir).CombinedOutput(); err != nil {
+			return detail, fmt.Errorf("the backup was made, but copying it elsewhere failed: %s", strings.TrimSpace(string(msg)))
+		}
+	}
+	if err := w.copyElsewhere(ctx); err != nil {
+		return detail, fmt.Errorf("the backup was made, but copying it elsewhere failed: %w", err)
+	}
+	if missing > 0 {
+		return detail, fmt.Errorf("%d files have no backup copy: they couldn't be read from the library", missing)
+	}
+	return detail, nil
+}
+
+// BackupDatabase writes one encrypted dump into the backup folder and returns its name.
+func (w *Worker) BackupDatabase(ctx context.Context) (string, error) {
+	if w.BackupDir == "" {
+		return "", errors.New("no backup folder is set")
+	}
+	out, err := os.OpenRoot(w.BackupDir)
+	if err != nil {
+		return "", err
+	}
+	defer out.Close()
 	name := "database-" + time.Now().UTC().Format("20060102-150405") + ".sql.enc"
-	cmd := exec.CommandContext(ctx, "pg_dump", "--no-owner", "--schema=public", "--schema=private", "--schema=auth", w.DatabaseURL)
+	// the password goes in the environment: a command line can be read by others on the machine
+	address, password := splitPassword(w.DatabaseURL)
+	cmd := exec.CommandContext(ctx, "pg_dump", "--no-owner", "--schema=public", "--schema=private", "--schema=auth", address)
+	cmd.Env = os.Environ()
+	if password != "" {
+		cmd.Env = append(cmd.Env, "PGPASSWORD="+password)
+	}
+	complaints := &tail{}
+	cmd.Stderr = complaints
 	dump, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("pg_dump: %w", err)
+		return "", fmt.Errorf("pg_dump: %w", err)
 	}
 	err = w.seal(out, name, dump)
 	_, _ = io.Copy(io.Discard, dump)
 	if waitErr := cmd.Wait(); err == nil && waitErr != nil {
-		err = fmt.Errorf("pg_dump: %w", waitErr)
+		said := string(complaints.b)
+		if password != "" {
+			said = strings.ReplaceAll(said, password, "…")
+		}
+		err = fmt.Errorf("pg_dump: %s (%w)", strings.TrimSpace(strings.ReplaceAll(said, address, "the database")), waitErr)
 	}
 	if err != nil {
 		_ = out.Remove(name)
-		return nil, err
+		return "", err
 	}
 	prune(out)
+	return name, nil
+}
 
-	copied := 0
-	last, statErr := out.Stat("books.stamp")
-	if statErr != nil || time.Since(last.ModTime()) > 7*24*time.Hour {
-		if copied, err = w.copyBooks(ctx, out); err != nil {
-			return nil, err
-		}
-		if err := out.WriteFile("books.stamp", nil, 0o600); err != nil {
-			return nil, err
-		}
+// splitPassword takes the password out of a postgres:// address. Anything else is left as it is.
+func splitPassword(address string) (string, string) {
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return address, ""
 	}
-	if w.Hook != "" {
-		if msg, err := exec.CommandContext(ctx, w.Hook, w.BackupDir).CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("the backup was made, but copying it elsewhere failed: %s", strings.TrimSpace(string(msg)))
+	password := ""
+	if u.User != nil {
+		if p, ok := u.User.Password(); ok {
+			password, u.User = p, url.User(u.User.Username())
 		}
 	}
-	if err := w.copyElsewhere(ctx); err != nil {
-		return nil, fmt.Errorf("the backup was made, but copying it elsewhere failed: %w", err)
+	if q := u.Query(); q.Has("password") {
+		password = q.Get("password")
+		q.Del("password")
+		u.RawQuery = q.Encode()
 	}
-	return map[string]any{"database": name, "books_copied": copied}, nil
+	return u.String(), password
+}
+
+// tail keeps the end of what a program complained about.
+type tail struct{ b []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > 1000 {
+		t.b = t.b[len(t.b)-1000:]
+	}
+	return len(p), nil
 }
 
 func (w *Worker) seal(out *os.Root, name string, src io.Reader) error {
@@ -266,11 +355,16 @@ func (w *Worker) seal(out *os.Root, name string, src io.Reader) error {
 	return out.Rename(name+".part", name)
 }
 
-func (w *Worker) copyBooks(ctx context.Context, out *os.Root) (int, error) {
+// deletedCopiesKept is how long the copy of a file outlives the last mention of it.
+const deletedCopiesKept = 30 * 24 * time.Hour
+
+// copyBooks copies every library file that has no copy yet, and removes copies of files that
+// have been gone for a month. It returns how many it copied and how many still have none.
+func (w *Worker) copyBooks(ctx context.Context, out *os.Root) (copied, missing int, err error) {
 	rows, err := w.DB.Query(ctx, `select distinct storage_key, encode(sha256(convert_to(storage_key || coalesce(encode(sha256, 'hex'), size_bytes::text), 'utf8')), 'hex')
 		from public.media_files`)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	type f struct{ key, id string }
 	files, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (f, error) {
@@ -278,32 +372,77 @@ func (w *Worker) copyBooks(ctx context.Context, out *os.Root) (int, error) {
 		return v, r.Scan(&v.key, &v.id)
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err := out.MkdirAll("books", 0o700); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	n := 0
-	var index strings.Builder
+	// what the last index listed, so that copies of deleted files are still known for a while
+	old, err := ReadIndex(out, w.BackupKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("the list of copied books can't be read: %w", err)
+	}
+	index := map[string]Copy{}
+	for _, file := range files {
+		index[file.id] = Copy{ID: file.id, Key: file.key}
+	}
+	now := time.Now().UTC()
+	for _, c := range old {
+		if _, still := index[c.ID]; still {
+			continue
+		}
+		if c.Gone.IsZero() {
+			c.Gone = now
+		}
+		if now.Sub(c.Gone) > deletedCopiesKept {
+			if err := out.Remove("books/" + c.ID + ".enc"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return 0, 0, err
+			}
+			continue
+		}
+		index[c.ID] = c
+	}
+	// the index is written first, so that a copy made before a failure can be put back
+	var list strings.Builder
+	for _, id := range slices.Sorted(maps.Keys(index)) {
+		c := index[id]
+		list.WriteString(c.ID + "\t" + c.Key)
+		if !c.Gone.IsZero() {
+			list.WriteString("\t" + c.Gone.Format(time.RFC3339))
+		}
+		list.WriteString("\n")
+	}
+	if err := w.writeIndex(out, list.String()); err != nil {
+		return 0, 0, err
+	}
 	for _, file := range files {
 		name := "books/" + file.id + ".enc"
-		index.WriteString(file.id + "\t" + file.key + "\n")
 		if _, err := out.Stat(name); err == nil {
 			continue
 		}
 		src, err := w.Library.Open(file.key)
 		if err != nil {
-			continue // a scan reports missing files
+			missing++ // a scan says which book
+			continue
 		}
 		err = w.seal(out, name, src)
 		src.Close()
 		if err != nil {
-			return n, err
+			return copied, missing, err
 		}
-		n++
+		copied++
+		if ctx.Err() != nil {
+			return copied, missing, ctx.Err()
+		}
 	}
-	// the index says where each copy belongs, and is encrypted too
-	return n, w.seal(out, "books-index.enc", strings.NewReader(index.String()))
+	return copied, missing, nil
+}
+
+func (w *Worker) writeIndex(out *os.Root, list string) error {
+	return w.seal(out, indexName, strings.NewReader(list))
 }
 
 func prune(out *os.Root) {

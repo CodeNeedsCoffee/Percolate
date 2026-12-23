@@ -4,7 +4,7 @@ info:
   version: "1"
   description: >
     Files, uploads and server jobs. Accounts and social data go straight to Supabase and are not part of this
-    API: the README lists the database calls apps make. Operations marked x-status: planned are agreed but not implemented.
+    API: the README lists the database calls apps make.
 servers:
   - url: /api/v1
 security:
@@ -37,7 +37,7 @@ paths:
     get:
       security: []
       summary: Is the server up
-      responses: { "200": { description: Up } }
+      responses: { "200": { description: Up }, "503": { description: The database cannot be reached } }
   /server:
     get:
       security: []
@@ -47,7 +47,7 @@ paths:
           description: Settings
           content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } }
   /invites/redeem:
-    post: { security: [], x-status: planned, summary: Finish sign-up with an invite, responses: { "200": { description: Used } } }
+    post: { security: [], summary: Finish sign-up with an invite, responses: { "200": { description: Used } } }
   /account:
     delete:
       summary: >-
@@ -56,7 +56,7 @@ paths:
       responses: { "200": { description: "accounts_deleted" } }
   /books/{id}/files:
     parameters: [{ $ref: "#/components/parameters/id" }]
-    get: { x-status: planned, summary: A book's files, with whether access is owned or lent, responses: { "200": { description: Files } } }
+    get: { summary: A book's files, with whether access is owned or lent, responses: { "200": { description: Files } } }
   /files/{id}/link:
     parameters: [{ $ref: "#/components/parameters/id" }]
     post: { summary: "A streaming address for one file, good for 12 hours, restarts included", responses: { "200": { description: Link } } }
@@ -65,13 +65,13 @@ paths:
     get: { security: [], summary: File bytes with range requests, responses: { "206": { description: Part of the file } } }
   /books/{id}/cover:
     parameters: [{ $ref: "#/components/parameters/id" }]
-    get: { x-status: planned, summary: Cover image, responses: { "200": { description: Image } } }
+    get: { summary: Cover image, responses: { "200": { description: Image } } }
   /uploads:
-    post: { x-status: planned, summary: Start a resumable upload, responses: { "201": { description: Upload made } } }
+    post: { summary: Start a resumable upload, responses: { "201": { description: Upload made } } }
   /uploads/{id}:
     parameters: [{ $ref: "#/components/parameters/id" }]
-    head: { x-status: planned, summary: How much has arrived, responses: { "200": { description: Offset } } }
-    patch: { x-status: planned, summary: Send the next part, responses: { "204": { description: Stored } } }
+    head: { summary: How much has arrived, responses: { "200": { description: Offset } } }
+    patch: { summary: Send the next part, responses: { "204": { description: Stored } } }
   # Admins with a second factor only. Lists and edits of members, books, reports and settings are
   # database functions named admin_* (server/migrations/027_admin.sql), not routes here.
   /admin/overview:
@@ -130,6 +130,15 @@ paths:
   /files/{id}/convert:
     parameters: [{ $ref: "#/components/parameters/id" }]
     post: { summary: Make a CBR readable now, responses: { "200": { description: Already readable }, "202": { description: Converting } } }
+  /pair:
+    post: { security: [], summary: "Send {code} to sign a child's device in", responses: { "200": { description: "A one-time token" }, "429": { description: Too many tries } } }
+  /recover:
+    post: { summary: "Send {code}, a recovery code, to remove a lost second factor", responses: { "200": { description: Removed } } }
+  /admin/plugin-catalog:
+    get: { summary: Plugins the host's chosen list offers, responses: { "200": { description: Plugins }, "501": { description: No list is set } } }
+  /admin/plugin-catalog/{slug}:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    post: { summary: Install one; it still needs approval, responses: { "201": { description: Installed } } }
   /admin/update:
     get: { summary: "current, latest, newer, url, checked_at", responses: { "200": { description: Status } } }
   /admin/plugins:

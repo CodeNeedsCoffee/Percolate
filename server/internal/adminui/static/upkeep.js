@@ -7,7 +7,7 @@ const jobName = j => (JOBS[j.kind] || j.kind) + (j.detail && j.detail.plugin ? '
 function jobResult(j) {
   const d = j.detail || {};
   if (j.kind === 'scan') return [d.checked != null && count(d.checked, 'file') + ' checked', d.moved && count(Array.isArray(d.moved) ? d.moved.length : d.moved, 'file') + ' moved', missingIn(j) && count(missingIn(j), 'book') + ' with missing files'].filter(Boolean).join(', ');
-  if (j.kind === 'backup') return d.books_copied == null ? '' : count(d.books_copied, 'new file') + ' copied';
+  if (j.kind === 'backup') return d.books_copied == null ? '' : count(d.books_copied, 'new file') + ' copied' + (d.books_missing ? `, ${count(d.books_missing, 'file')} without a copy` : '');
   if (j.kind === 'convert') return d.converted == null ? '' : count(d.converted, 'file') + ' converted';
   return '';
 }

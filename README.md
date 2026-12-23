@@ -125,6 +125,54 @@ Apple is set up too.
 **A Supabase project**: under Authentication, turn on the Google and Apple providers with the same values, and
 add `steeped://app/percolate` to the allowed redirect URLs.
 
+## Backups
+
+Set `PERCOLATE_BACKUP_DIR` and `PERCOLATE_BACKUP_KEY` and the server backs up every night: an encrypted dump of
+the database (the last 30 are kept) and an encrypted copy of every library file that has none yet. A copy is
+removed 30 days after its file is permanently deleted. A failed backup is tried again an hour later, three times
+in all, and admins are told.
+
+**Copy the backup folder and the key somewhere else.** On the same machine they are lost with it, and without the
+key they can't be read. `PERCOLATE_BACKUP_HOOK` names a program in the container that is run after each backup
+with the backup folder as its argument, for example to copy it to another disk or an online store. Where plugins
+can't be fenced in (see below), prefer this to a backup plugin.
+
+### Restore a backup
+
+`scripts/rehearse-restore.sh` runs these steps between two throwaway databases; run it after changing anything
+about backups. In the commands, `percolate` stands for running the server's image with the backup folder mounted
+and `PERCOLATE_BACKUP_KEY` set, for example
+`docker run --rm -v <backup folder>:/backups -v <library>:/library -e PERCOLATE_BACKUP_KEY percolate:local`.
+
+1. Make a new Supabase project (or a new self-contained stack) and start the server against it once, so that the
+   tables exist. Then stop the server.
+2. Books: `percolate restore-books /backups /library`. Files already there are left alone.
+3. Database: `percolate restore-database /backups/database-<date>.sql.enc > restore.sql`, then
+   `psql "<the project's database address>" -v ON_ERROR_STOP=1 -f restore.sql`. It replaces Percolate's rows with
+   the backup's and adds the accounts, identities and second factors. It is one transaction: if it fails, nothing
+   changes. **`restore.sql` holds sign-in secrets; delete it afterwards.**
+4. Start the server. Set the Supabase sign-in settings again (email, providers, hooks): they are not in a backup.
+   People sign in again.
+
+## Updating
+
+`scripts/deploy-remote.sh` backs up the database before the new server changes it, keeps the running server's
+image as `percolate:previous`, waits until the new one can reach the database, and prints how to go back.
+
+## Stop strangers using up sign-in emails
+
+With open sign-up, anyone who reaches your sign-in service can make it email any address until your hourly limit
+is gone. In Supabase, under **Authentication → Hooks**, set **Before user created** to the Postgres function
+`public.hook_before_user_created`. New email accounts then need an invite code, sent as `data: {"invite": code}`
+with the request for a sign-in code. **Turn it on only once the app you use sends it**, or nobody can join.
+Accounts made by an admin, and Apple and Google sign-ins, are not affected. A captcha on the same settings page
+is the other defence.
+
+## Lent books
+
+The apps only stream a lent book. The server can't enforce that: whoever may play a file can also save the bytes
+they are sent.
+
 ## Optional services
 
 Each of these is off until you set it up, except book lookup and the update check, which only run when
@@ -231,6 +279,12 @@ The owner may now `PATCH group_books` `starts_on` and `ends_on`.
 meet it in something shared with you (review, wish list, circle, progress, tandem). A child never gets the
 title of a book over their limit. So an embedded `works(title)` or `people(name)` can be `null`: show the row
 without it. Writing a review, wish, post or circle book for a work you can't see is refused.
+
+### Signing up
+
+When the sign-up check is on (see "Stop strangers using up sign-in emails"), send the invite with the request for
+a code: `POST /auth/v1/otp {"email", "create_user": true, "data": {"invite": "<code>"}}`. The invite is still
+redeemed afterwards with `POST /api/v1/invites/redeem`.
 
 ### Streaming addresses
 

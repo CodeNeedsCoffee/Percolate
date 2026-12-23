@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -39,6 +41,14 @@ func main() {
 			command = func() error { return createAdmin(os.Args[2:]) }
 		case "decrypt-backup":
 			command = func() error { return decrypt(os.Args[2:]) }
+		case "restore-books":
+			command = func() error { return restoreBooks(os.Args[2:]) }
+		case "restore-database":
+			command = func() error { return restoreDatabase(os.Args[2:]) }
+		case "backup-database": // run by the deploy script before an update changes the database
+			command = backupDatabase
+		case "healthcheck":
+			command = healthcheck
 		default:
 			command = func() error { return runImport(os.Args[1:]) }
 		}
@@ -236,4 +246,81 @@ func decrypt(args []string) error {
 	}
 	defer f.Close()
 	return worker.Decrypt(os.Stdout, f, os.Getenv("PERCOLATE_BACKUP_KEY"))
+}
+
+// restoreBooks puts the books of a backup folder back, using PERCOLATE_BACKUP_KEY.
+//
+//	percolate restore-books <backup folder> <library folder>
+func restoreBooks(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: percolate restore-books <backup folder> <library folder>")
+	}
+	backup, err := os.OpenRoot(args[0])
+	if err != nil {
+		return err
+	}
+	defer backup.Close()
+	dest, err := os.OpenRoot(args[1])
+	if err != nil {
+		return err
+	}
+	defer dest.Close()
+	restored, present, err := worker.RestoreBooks(backup, dest, os.Getenv("PERCOLATE_BACKUP_KEY"))
+	slog.Info("books restored", "restored", restored, "already_there", present)
+	return err
+}
+
+// restoreDatabase writes the statements that load a database backup, to be given to psql.
+//
+//	percolate restore-database <database-….sql.enc> > restore.sql
+func restoreDatabase(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: percolate restore-database <file> > restore.sql")
+	}
+	f, err := os.Open(args[0])
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	plain, w := io.Pipe()
+	go func() { w.CloseWithError(worker.Decrypt(w, f, os.Getenv("PERCOLATE_BACKUP_KEY"))) }()
+	return worker.RestoreSQL(os.Stdout, plain)
+}
+
+// backupDatabase dumps the database once, without starting the server or changing anything.
+func backupDatabase() error {
+	c, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	name, err := (&worker.Worker{DatabaseURL: c.DatabaseURL, BackupDir: c.BackupDir, BackupKey: c.BackupKey}).BackupDatabase(context.Background())
+	if err == nil {
+		slog.Info("database backed up", "file", name)
+	}
+	return err
+}
+
+// healthcheck is for Docker: it fails unless the running server can reach its database.
+func healthcheck() error {
+	_, port, err := net.SplitHostPort(or(os.Getenv("PERCOLATE_LISTEN"), ":8440"))
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	res, err := client.Get("http://127.0.0.1:" + port + "/api/v1/health")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return errors.New("the server is not healthy: " + res.Status)
+	}
+	return nil
+}
+
+func or(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
 }

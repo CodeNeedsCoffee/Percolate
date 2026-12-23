@@ -2,7 +2,10 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -43,5 +46,51 @@ func (w *Worker) upkeep(ctx context.Context) error {
 	if err := w.fingerprint(ctx); err != nil {
 		return err
 	}
+	if err := w.dropStaleUploads(); err != nil {
+		return err
+	}
+	if err := w.pruneHistory(ctx); err != nil {
+		return err
+	}
 	return w.nightly(ctx)
+}
+
+// an upload nobody has added to for this long is given up
+const uploadIdle = 3 * 24 * time.Hour
+
+func (w *Worker) dropStaleUploads() error {
+	entries, err := fs.ReadDir(w.Library.FS(), ".uploads")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		id, isPart := strings.CutSuffix(e.Name(), ".part")
+		if info, err := e.Info(); !isPart || err != nil || time.Since(info.ModTime()) < uploadIdle {
+			continue
+		}
+		for _, name := range []string{".uploads/" + id + ".part", ".uploads/" + id + ".json"} {
+			if err := w.Library.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// pruneHistory keeps the database small. Where someone is in a book, what they finished and
+// their listening time are never touched.
+func (w *Worker) pruneHistory(ctx context.Context) error {
+	for _, q := range []string{
+		`delete from public.progress_history where recorded_at < now() - interval '30 days'`,
+		`delete from public.jobs where status in ('done', 'failed') and created_at < now() - interval '90 days'`,
+		`delete from public.notifications where created_at < now() - interval '90 days'`,
+	} {
+		if _, err := w.DB.Exec(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }

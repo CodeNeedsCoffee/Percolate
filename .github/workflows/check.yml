@@ -1,0 +1,16 @@
+name: check
+on:
+  push:
+    branches: [main, build]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # the database tests never pull on their own
+      - run: podman pull docker.io/supabase/postgres:17.6.1.143
+      - run: scripts/check.sh

@@ -20,6 +20,7 @@ services:
       # encrypted nightly. These sit on the same machine: copy them, and the key, somewhere else.
       PERCOLATE_BACKUP_DIR: /backups
       PERCOLATE_BACKUP_KEY: ${BACKUP_KEY:?}
+      PERCOLATE_BACKUP_HOOK: ${PERCOLATE_BACKUP_HOOK:-} # run after each backup (README)
       # optional: Send to Kindle, push and plugins (README)
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
@@ -32,6 +33,14 @@ services:
       FIREBASE_SERVICE_ACCOUNT_FILE: ${FIREBASE_IN_CONTAINER:-}
       PERCOLATE_PLUGIN_DIR: /plugins
       PERCOLATE_PLUGIN_CATALOG: ${PERCOLATE_PLUGIN_CATALOG:-}
+    healthcheck: # unhealthy when it can't reach its database
+      test: ["CMD", "percolate", "healthcheck"]
+      interval: 1m
+      timeout: 10s
+      start_period: 5m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
     volumes:
       - library:/library
       - backups:/backups

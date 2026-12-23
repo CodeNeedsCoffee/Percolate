@@ -119,3 +119,15 @@ update group_books set ends_on = current_date + 30 where group_id = '30000000-00
 select pg_temp.check((select ends_on is not null from group_books where group_id = '30000000-0000-0000-0043-000000000001'),
   'the owner sets a finish date');
 reset role;
+
+-- ---------- sign-up check (045) ----------
+insert into invites (code_hash, created_by) values (sha256(convert_to('letmein', 'utf8')), pg_temp.uid('b'));
+select pg_temp.check(hook_before_user_created('{"user":{"app_metadata":{"provider":"email"},"user_metadata":{"invite":"letmein"}}}') = '{}'::jsonb,
+  'an invite may make an account');
+select pg_temp.check(hook_before_user_created('{"user":{"app_metadata":{"provider":"email"},"user_metadata":{}}}') ? 'error',
+  'an email without one may not');
+select pg_temp.check(hook_before_user_created('{"user":{"app_metadata":{"provider":"google"},"user_metadata":{}}}') = '{}'::jsonb,
+  'Google sign-in is left alone');
+set role authenticated;
+select pg_temp.denied($q$ select hook_before_user_created('{}') $q$, 'members cannot call the hook');
+reset role;

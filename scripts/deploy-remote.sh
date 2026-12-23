@@ -31,6 +31,8 @@ copy_images() { # build the server, then copy whatever the host lacks
     ours=$(podman image inspect --format '{{.Id}}' "$image")
     theirs=$(r "docker image inspect --format '{{.Id}}' $name 2>/dev/null" || true)
     if [ "$ours" != "${theirs#sha256:}" ]; then
+      # the server that is running now, kept to go back to
+      if [ "$name" = percolate:local ] && [ -n "$theirs" ]; then r docker tag percolate:local percolate:previous; fi
       echo "copying $name"
       podman save "$image" | r docker load >/dev/null
       if [ "$name" = percolate:local ]; then r docker tag localhost/percolate:local percolate:local; fi
@@ -43,8 +45,23 @@ backup_key() { # added on its own, so an install made before backups gets a key 
 }
 
 wait_for_server() {
-  for _ in $(seq 180); do r "curl -sf http://127.0.0.1:8440/api/v1/server" >/dev/null && break; sleep 2; done
-  r "curl -sf http://127.0.0.1:8440/api/v1/server" >/dev/null || { dc logs --tail 20 server; exit 1; }
+  for _ in $(seq 180); do r "curl -sf http://127.0.0.1:8440/api/v1/health" >/dev/null && break; sleep 2; done
+  r "curl -sf http://127.0.0.1:8440/api/v1/health" >/dev/null || { dc logs --tail 20 server; rollback_help; exit 1; }
+}
+
+# an update changes the database as it starts, so the database is backed up first
+backup_first() {
+  [ -n "$(r "cd $dir && docker compose ps -aq server 2>/dev/null" || true)" ] || return 0 # a first install
+  echo "backing up the database"
+  dc run --rm --no-deps -T server backup-database ||
+    { echo "The database could not be backed up, so nothing was started. The old server is still running." >&2; exit 1; }
+}
+
+rollback_help() {
+  r "docker image inspect percolate:previous >/dev/null 2>&1" || return 0
+  echo "To go back to the server from before this update:"
+  echo "  ssh $host 'cd $dir && docker tag percolate:previous percolate:local && docker compose up -d server'"
+  echo "That leaves the database changed. README, \"Restore a backup\", covers putting it back."
 }
 
 up() {
@@ -86,11 +103,13 @@ PY
   done
   [ $ok -ge 5 ] || { echo "the database did not come up" >&2; dc logs --tail 20 db; exit 1; }
   r "cd $dir && . ./.env && echo \"alter role supabase_auth_admin with password '\$DB_PASSWORD'; alter role authenticator with password '\$DB_PASSWORD'\" | docker compose exec -T -e PGPASSWORD=\$DB_PASSWORD db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q"
+  backup_first
   dc up -d
   wait_for_server
   # rest: so it sees the tables the server just made. gateway: so it runs the file just copied
   dc restart rest gateway
   dc ps
+  rollback_help
 }
 
 # the server installs catalog plugins there and you can still add them by hand; needs the image on the host
@@ -164,9 +183,11 @@ hosted() {
   own_plugins
   r "cat > $dir/compose.yaml" < deploy/compose.hosted.yaml
   # takes away the box's own database and sign-in containers. Their volumes, and the books, stay
+  backup_first
   dc up -d --remove-orphans
   wait_for_server
   dc ps
+  rollback_help
 }
 
 admin() {

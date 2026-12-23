@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"path"
 	"regexp"
@@ -118,7 +119,8 @@ func (a *api) startUpload(w http.ResponseWriter, r *http.Request, u auth.User) {
 		writeError(w, err)
 		return
 	}
-	if in.Size > room {
+	// what is already on its way counts too, or starting many uploads would fill the disk
+	if in.Size > room-a.unfinished(u.ID) {
 		writeError(w, store.ErrFull)
 		return
 	}
@@ -132,6 +134,18 @@ func (a *api) startUpload(w http.ResponseWriter, r *http.Request, u auth.User) {
 	}
 	w.Header().Set("Location", "/api/v1/uploads/"+id)
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "offset": 0})
+}
+
+// unfinished is the announced size of the uploads this person has open.
+func (a *api) unfinished(owner string) (total int64) {
+	names, _ := fs.Glob(a.library.FS(), incoming+"/*.json")
+	for _, name := range names {
+		var up upload
+		if meta, err := a.library.ReadFile(name); err == nil && json.Unmarshal(meta, &up) == nil && up.Owner == owner {
+			total += up.Size
+		}
+	}
+	return total
 }
 
 // pending loads an upload that belongs to the caller.
@@ -242,17 +256,20 @@ func (a *api) finish(r *http.Request, id string, up upload) (string, error) {
 		err = a.store.AddFile(r.Context(), book, n)
 	}
 	if err != nil {
+		// keep what was sent: the app can finish it again without sending the file twice
 		if dir != "" {
-			_ = a.library.RemoveAll(dir)
+			if back := a.library.Rename(key, part); back != nil {
+				return "", errors.Join(err, back)
+			}
+			_ = a.library.Remove(dir)
 		}
-		a.discard(id)
 		return "", err
 	}
 	if dir != "" && up.Book == "" {
 		// the book's id travels with the folder, so moving it by hand keeps the link
 		meta, _ := json.MarshalIndent(map[string]any{"percolate_id": book, "title": title}, "", "  ")
 		if err := a.library.WriteFile(dir+"/metadata.json", meta, 0o640); err != nil {
-			return "", err
+			slog.Warn("could not note the book's id beside it", "error", err) // the book is saved
 		}
 	}
 	a.discard(id)

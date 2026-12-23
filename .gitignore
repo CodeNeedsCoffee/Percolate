@@ -12,6 +12,9 @@ drafts/
 *.pem
 *.key
 
+# the Supabase tool's working files name your project
+supabase/.temp/
+
 # Build output
 /bin/
 /dist/

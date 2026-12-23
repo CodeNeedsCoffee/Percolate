@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"context"
+	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -46,14 +49,36 @@ func unavailable(w http.ResponseWriter) {
 	writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "this server isn't set up for that"})
 }
 
+// visitor is who a request came from. Behind a tunnel or proxy on this machine or network every
+// connection looks the same, so the address it passes on is used; from anywhere else that
+// header could say anything and is ignored.
+func visitor(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip == nil || !(ip.IsLoopback() || ip.IsPrivate()) {
+		return host
+	}
+	if v := r.Header.Get("CF-Connecting-IP"); v != "" {
+		return v
+	}
+	// the last entry is the one the nearest proxy added
+	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if v := strings.TrimSpace(forwarded[len(forwarded)-1]); v != "" {
+		return v
+	}
+	return host
+}
+
 // pair signs a child's device in with the code their guardian showed them.
 func (a *api) pair(w http.ResponseWriter, r *http.Request) {
 	if a.accounts == nil {
 		unavailable(w)
 		return
 	}
-	host, _, _ := strings.Cut(r.RemoteAddr, ":")
-	if !a.throttle.allow("pair:" + host) {
+	// ten tries per visitor. The codes are 128 bits long; this only limits noise.
+	if !a.throttle.allow("pair:" + visitor(r)) {
 		tooMany(w)
 		return
 	}
@@ -164,6 +189,10 @@ func (a *api) createChild(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	if err := a.store.AddChild(r.Context(), child, in.Username, in.Name, in.Guardian, in.MaxAge); err != nil {
+		// no profile came of it, so the sign-in account goes again
+		if gone := a.accounts.Delete(context.WithoutCancel(r.Context()), child); gone != nil {
+			slog.Warn("could not remove the account of a child that wasn't created", "error", gone)
+		}
 		writeError(w, err)
 		return
 	}
