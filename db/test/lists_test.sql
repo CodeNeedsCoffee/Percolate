@@ -143,4 +143,8 @@ select pg_temp.check(admin_books_by_id(array[pg_temp.book(2)]) -> 0 -> 'folders'
 select pg_temp.check(admin_books('Secret') -> 0 ->> 'title' = 'Secret adult book', 'searching still works');
 select length(admin_create_invite('For Sam')) \gset
 select pg_temp.check(admin_invites() -> 0 ->> 'note' = 'For Sam', 'an invite keeps its note');
+select pg_temp.check((admin_settings() ->> 'backups_on') = 'false', 'backups start off');
+select admin_save_settings('{"backups_on": true}');
+select pg_temp.check((admin_settings() ->> 'backups_on') = 'true', 'an admin turns them on');
+select admin_save_settings('{"backups_on": false}');
 reset role;
