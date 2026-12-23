@@ -46,7 +46,7 @@ func main() {
 		case "restore-database":
 			command = func() error { return restoreDatabase(os.Args[2:]) }
 		case "backup-database": // run by the deploy script before an update changes the database
-			command = backupDatabase
+			command = func() error { return backupDatabase(os.Args[2:]) }
 		case "healthcheck":
 			command = healthcheck
 		default:
@@ -288,12 +288,31 @@ func restoreDatabase(args []string) error {
 }
 
 // backupDatabase dumps the database once, without starting the server or changing anything.
-func backupDatabase() error {
+// With --if-on it does so only if backups are turned on, for scripts that run unasked.
+func backupDatabase(args []string) error {
 	c, err := config.Load(os.Getenv)
 	if err != nil {
 		return err
 	}
-	name, err := (&worker.Worker{DatabaseURL: c.DatabaseURL, BackupDir: c.BackupDir, BackupKey: c.BackupKey}).BackupDatabase(context.Background())
+	ctx := context.Background()
+	w := &worker.Worker{DatabaseURL: c.DatabaseURL, BackupDir: c.BackupDir, BackupKey: c.BackupKey}
+	if len(args) > 0 && args[0] == "--if-on" {
+		db, err := store.Open(ctx, c.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		w.DB = db.Pool()
+		on, err := w.BackupsOn(ctx)
+		if err != nil {
+			return err
+		}
+		if !on {
+			slog.Info("backups are off, so the database was not backed up")
+			return nil
+		}
+	}
+	name, err := w.BackupDatabase(ctx)
 	if err == nil {
 		slog.Info("database backed up", "file", name)
 	}

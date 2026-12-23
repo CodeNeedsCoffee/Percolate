@@ -8,8 +8,8 @@ const newestScan = o => o.jobs.find(j => j.kind === 'scan' && j.status === 'done
 let newer = null; // set once someone has looked at Updates, so opening this page asks nobody
 
 pages.Overview = async () => {
-  const [o, backups, streams, members] = await Promise.all([overview(),
-    api('/admin/backups').catch(err => { if (err.status === 501) return null; throw err; }), api('/admin/streams'), rpc('admin_members')]);
+  const [o, backups, streams, members, settings] = await Promise.all([overview(),
+    api('/admin/backups').catch(err => { if (err.status === 501) return null; throw err; }), api('/admin/streams'), rpc('admin_members'), rpc('admin_settings')]);
   const name = id => (members.find(m => m.id === id) || {}).display_name || 'someone';
   const open = p => button('Open', () => go(p));
   const last = backups && backups.backups[0];
@@ -17,6 +17,7 @@ pages.Overview = async () => {
 
   const attention = [];
   if (!backups) attention.push(tagged('bad', 'Off', row('Backups are off', 'Set a backup folder and key where the server runs', open('Backups'))));
+  else if (settings.backups_on !== true) attention.push(tagged('warn', 'Off', row('Backups are off', 'Nothing is backed up until you turn them on', open('Backups'))));
   else if (!last) attention.push(tagged('bad', 'None', row('There is no backup yet', 'One is made every night', open('Backups'))));
   else if (Date.now() - new Date(last.at) > 48 * 3600e3) attention.push(tagged('bad', 'Late', row('The last backup is old', 'Made ' + when(last.at), open('Backups'))));
   if (missing) attention.push(tagged('bad', 'Missing', row(count(missing, 'book has', 'books have') + ' missing files', 'Not found in the last scan', open('Jobs'))));

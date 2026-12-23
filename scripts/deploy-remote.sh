@@ -49,11 +49,13 @@ wait_for_server() {
   r "curl -sf http://127.0.0.1:8440/api/v1/health" >/dev/null || { dc logs --tail 20 server; rollback_help; exit 1; }
 }
 
-# an update changes the database as it starts, so the database is backed up first
+# An update changes the database as it starts. It is backed up first if backups are turned on in
+# the server's settings, or if you run the script with BACKUP_NOW=1.
 backup_first() {
   [ -n "$(r "cd $dir && docker compose ps -aq server 2>/dev/null" || true)" ] || return 0 # a first install
-  echo "backing up the database"
-  dc run --rm --no-deps -T server backup-database ||
+  local only_if_on=--if-on
+  if [ "${BACKUP_NOW:-}" = 1 ]; then only_if_on=; fi
+  dc run --rm --no-deps -T server backup-database $only_if_on ||
     { echo "The database could not be backed up, so nothing was started. The old server is still running." >&2; exit 1; }
 }
 
@@ -61,6 +63,7 @@ rollback_help() {
   r "docker image inspect percolate:previous >/dev/null 2>&1" || return 0
   echo "To go back to the server from before this update:"
   echo "  ssh $host 'cd $dir && docker tag percolate:previous percolate:local && docker compose up -d server'"
+  echo "A server from before backups had an on/off switch backs up every night on its own."
   echo "That leaves the database changed. README, \"Restore a backup\", covers putting it back."
 }
 

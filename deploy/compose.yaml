@@ -103,7 +103,7 @@ services:
       SUPABASE_SERVICE_KEY: ${SERVICE_KEY:?}
       DATABASE_URL: postgres://supabase_admin:${DB_PASSWORD}@db:5432/postgres
       # encrypted nightly. These sit on the same machine: copy them, and the key, somewhere else.
-      PERCOLATE_BACKUP_DIR: /backups
+      PERCOLATE_BACKUP_DIR: /backups # where backups go; nothing is made until turned on in the admin page
       PERCOLATE_BACKUP_KEY: ${BACKUP_KEY:?}
       PERCOLATE_BACKUP_HOOK: ${PERCOLATE_BACKUP_HOOK:-} # run after each backup (README)
       # optional: Send to Kindle, push and plugins (README)

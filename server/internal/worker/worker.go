@@ -94,7 +94,18 @@ func (w *Worker) Once(ctx context.Context) error {
 	if _, err := w.DB.Exec(ctx, `select private.server_heartbeat()`); err != nil {
 		return err
 	}
-	if w.BackupDir != "" {
+	on, err := w.BackupsOn(ctx)
+	if err != nil {
+		return err
+	}
+	if !on {
+		// only a backup somebody pressed the button for goes ahead
+		if _, err := w.DB.Exec(ctx, `update public.jobs set status = 'failed', error = 'cancelled', finished_at = now()
+			where kind = 'backup' and status = 'queued' and created_by is null`); err != nil {
+			return err
+		}
+	}
+	if w.BackupDir != "" && on {
 		// one a night, and if it fails, again an hour later, three tries in all
 		if _, err := w.DB.Exec(ctx, `with tonight as (select status, finished_at from public.jobs
 				where kind = 'backup' and created_at >= `+lastNight+`)
@@ -138,6 +149,14 @@ func (w *Worker) Once(ctx context.Context) error {
 		return err
 	}
 	return w.removeFiles(ctx)
+}
+
+// BackupsOn says whether an admin has turned backups on. Until then nothing runs them: not the
+// night, the hook or a backup plugin.
+func (w *Worker) BackupsOn(ctx context.Context) (on bool, err error) {
+	err = w.DB.QueryRow(ctx, `select exists (select 1 from public.server_settings
+		where key = 'backups_on' and value = 'true'::jsonb)`).Scan(&on)
+	return on, err
 }
 
 // measure reads the length of audio files that don't have one yet, which apps need to resume
@@ -253,13 +272,20 @@ func (w *Worker) backup(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return detail, err
 	}
-	if w.Hook != "" {
+	// a single backup made with backups off stays on this machine
+	on, err := w.BackupsOn(ctx)
+	if err != nil {
+		return detail, err
+	}
+	if on && w.Hook != "" {
 		if msg, err := exec.CommandContext(ctx, w.Hook, w.BackupDir).CombinedOutput(); err != nil {
 			return detail, fmt.Errorf("the backup was made, but copying it elsewhere failed: %s", strings.TrimSpace(string(msg)))
 		}
 	}
-	if err := w.copyElsewhere(ctx); err != nil {
-		return detail, fmt.Errorf("the backup was made, but copying it elsewhere failed: %w", err)
+	if on {
+		if err := w.copyElsewhere(ctx); err != nil {
+			return detail, fmt.Errorf("the backup was made, but copying it elsewhere failed: %w", err)
+		}
 	}
 	if missing > 0 {
 		return detail, fmt.Errorf("%d files have no backup copy: they couldn't be read from the library", missing)

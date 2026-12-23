@@ -14,7 +14,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       PERCOLATE_NAME: ${PERCOLATE_NAME:-Percolate}
       PERCOLATE_MAX_STREAMS: ${PERCOLATE_MAX_STREAMS:-15}
-      PERCOLATE_BACKUP_DIR: ${PERCOLATE_BACKUP_DIR:-}
+      PERCOLATE_BACKUP_DIR: ${PERCOLATE_BACKUP_DIR:-} # backups also have to be turned on in the admin page
       PERCOLATE_BACKUP_KEY: ${PERCOLATE_BACKUP_KEY:-}
       PERCOLATE_BACKUP_HOOK: ${PERCOLATE_BACKUP_HOOK:-}
       # optional: Send to Kindle, push and plugins (README)

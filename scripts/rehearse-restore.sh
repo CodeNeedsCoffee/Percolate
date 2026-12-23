@@ -79,6 +79,7 @@ insert into public.media_files (book_id, kind, storage_key, mime_type, size_byte
 insert into public.progress (user_id, book_id, medium, position_ms, percent, recorded_at)
   values ('$user', '10000000-0000-0000-0000-000000000001', 'audio', 1234, 5, now());
 select private.server_heartbeat();
+update public.server_settings set value = 'true' where key = 'backups_on';
 delete from public.jobs; -- so that the next start backs up straight away
 SQL
 

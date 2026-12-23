@@ -33,8 +33,8 @@ You need a Supabase project (the free plan works), Docker, and a folder for your
 Put it behind HTTPS before anyone uses it from outside your network.
 
 **Optional settings:** `SUPABASE_SERVICE_KEY` (child accounts and two-factor recovery), and
-`PERCOLATE_BACKUP_DIR=/backups` with a `PERCOLATE_BACKUP_KEY` of 20 characters or more (encrypted nightly
-backups; keep the key somewhere safe, since backups can't be read without it).
+`PERCOLATE_BACKUP_DIR=/backups` with a `PERCOLATE_BACKUP_KEY` of 20 characters or more (encrypted backups,
+off until turned on under Backups on the admin page; keep the key somewhere safe, since backups can't be read without it).
 
 **Moving from Audiobookshelf:** `percolate import <folder> <your user id>` copies a library without changing
 it, and `percolate import-progress <your user id> --dry-run` shows what listening progress would come across.
@@ -71,7 +71,7 @@ to show `{{ .Token }}` instead of a link.
 Point the first address at its port 8440 and the second at 8441 with a tunnel or reverse proxy on that host.
 Until you set up email, none is sent: read sign-in codes on the host's port 8442, for example through
 `ssh -L 8442:localhost:8442`.
-Backups are encrypted with the `BACKUP_KEY` in the host's `.env`; keep a copy of it elsewhere.
+Backups are off until you turn them on in the admin page. They are encrypted with the `BACKUP_KEY` in the host's `.env`; keep a copy of it elsewhere.
 
 ### Sending email
 
@@ -127,7 +127,10 @@ add `steeped://app/percolate` to the allowed redirect URLs.
 
 ## Backups
 
-Set `PERCOLATE_BACKUP_DIR` and `PERCOLATE_BACKUP_KEY` and the server backs up every night: an encrypted dump of
+**Backups are off until you turn them on.** Set `PERCOLATE_BACKUP_DIR` and `PERCOLATE_BACKUP_KEY` to give them a
+place, then switch on "Back up every night" on the admin page. Nothing else turns it on, and a server updated from
+before the switch starts with it off. "Back up now" makes one backup on this machine whenever you press it; the
+hook and backup plugins run only while the switch is on. A backup is an encrypted dump of
 the database (the last 30 are kept) and an encrypted copy of every library file that has none yet. A copy is
 removed 30 days after its file is permanently deleted. A failed backup is tried again an hour later, three times
 in all, and admins are told.
@@ -156,7 +159,8 @@ and `PERCOLATE_BACKUP_KEY` set, for example
 
 ## Updating
 
-`scripts/deploy-remote.sh` backs up the database before the new server changes it, keeps the running server's
+`scripts/deploy-remote.sh` backs up the database before the new server changes it if backups are turned on (or
+if you run it with `BACKUP_NOW=1`). It keeps the running server's
 image as `percolate:previous`, waits until the new one can reach the database, and prints how to go back.
 
 ## Stop strangers using up sign-in emails

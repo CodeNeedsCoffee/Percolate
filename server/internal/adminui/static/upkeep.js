@@ -114,6 +114,10 @@ pages.Backups = async () => {
       'To turn them on, set PERCOLATE_BACKUP_DIR and PERCOLATE_BACKUP_KEY where the server runs, then restart it.'))])];
   }
   const last = backups.backups[0];
+  const on = settings.backups_on === true;
+  const nightlySwitch = box('Back up every night', on);
+  live(nightlySwitch, async v => { await rpc('admin_save_settings', { p_settings: { backups_on: v } }); await render(); });
+  const state = (title, sub, ...rest) => tagged(on ? 'ok' : 'soft', on ? 'On' : 'Off', row(title, sub, ...rest));
   const senders = addons ? addons.plugins.filter(p => p.kind === 'backup' && p.approved).map(p => p.name) : [];
   const result = el('p', { role: 'status' });
   const checkRow = row('Newest backup', 'Decrypts it and makes sure it’s complete. Nothing is restored.', last ? button('Check it now', async () => {
@@ -127,10 +131,15 @@ pages.Backups = async () => {
   }, 'main') : null);
   return [h1('Backups'), note(last ? `The last one was made ${when(last.at)}.` : 'None has been made yet.'),
     h2('Schedule'), list([
-      tagged('ok', 'On', row('Database', `Every night after ${nightly(settings.nightly_hour)}, newest 30 kept`, button('Back up now', after(() => queue('backup'))))),
-      tagged('ok', 'On', row('New or changed books', 'Every night, along with that night’s backup')),
+      row('Back up every night', on ? `After ${nightly(settings.nightly_hour)}` : 'Off: nothing is backed up unless you press “Back up now”', nightlySwitch),
+      state('Database', 'Newest 30 kept', button('Back up now', async () => {
+        if (!on && !await ask('Back up once now?', 'Copies the database and any books without a copy into the backup folder on this server. Nothing is sent elsewhere.', 'Back up')) return;
+        await queue('backup');
+        await render();
+      })),
+      state('New or changed books', 'Along with each backup'),
       tagged('ok', 'On', row('Encryption', 'Everything is encrypted before it’s written')),
-      row('Copies elsewhere', senders.length ? 'Sent by ' + names3(senders) : 'No backup plugin is approved. Until one is, copy the backup folder off this machine yourself.', button('Plugins', () => go('Settings'))),
+      row('Copies elsewhere', !on ? 'Nothing is sent while backups are off' : senders.length ? 'Sent by ' + names3(senders) : 'No backup plugin is approved. Until one is, copy the backup folder off this machine yourself.', button('Plugins', () => go('Settings'))),
     ]),
     h2('Check it works'), list([checkRow]), result,
     h2('Kept'), list(backups.backups.map(b => row(capital(when(b.at)), `${b.name}, ${size(b.bytes)}`)), 'No backups yet')];
