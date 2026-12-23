@@ -13,42 +13,101 @@ function el(tag, props, ...kids) {
   e.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
   return e;
 }
-const h1 = text => el('h1', { textContent: text });
+const h1 = text => el('h1', { textContent: text, tabIndex: -1 });
 const h2 = text => el('h2', { textContent: text });
-const note = text => el('p', { textContent: text });
-const row = (title, sub, ...rest) => el('div', { className: 'row' }, el('div', {}, el('b', { textContent: title }), el('small', { textContent: sub || '' })), ...rest);
-const list = (rows, empty) => el('div', { className: 'list' }, rows.length ? rows : row(empty || 'Nothing here yet', ''));
+const note = text => el('p', { className: 'soft', textContent: text });
+const row = (title, sub, ...rest) => el('div', { className: 'row' }, el('div', { className: 'text' }, el('b', { textContent: title }),
+  [sub].flat().filter(Boolean).map(s => (s instanceof Node ? s : el('small', { textContent: s })))), ...rest);
+// a word as well as a color: bad, warn or ok
+const tag = (kind, text) => el('span', { className: 'tag ' + kind, textContent: text });
+const tagged = (kind, text, r) => { r.prepend(tag(kind, text)); return r; };
+const list = (rows, empty) => el('div', { className: 'list' }, rows.length ? rows : row(empty || 'Nothing here yet'));
 const tools = (...kids) => el('div', { className: 'tools' }, ...kids);
-const toast = t => { $('toast').textContent = t; $('toast').hidden = false; setTimeout(() => { $('toast').hidden = true; }, 3500); };
-const when = t => (t ? new Date(t).toLocaleString() : 'never');
-const size = n => (n == null ? '' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB');
+const back = (label, run) => el('div', { className: 'tools back' }, button(label, run));
+let toastTimer;
+function toast(text, seconds = 3.5) {
+  $('toast').hidden = false;
+  $('toast').textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, seconds * 1000);
+}
+const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function when(t) {
+  if (!t) return 'never';
+  const d = new Date(t), now = new Date();
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  const day = { 0: 'today', 1: 'yesterday', '-1': 'tomorrow' }[days] ||
+    d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  return `${day}, ${clock(d)}`;
+}
+const size = n => (n == null ? '' : n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 || !n ? Math.round(n / 1e6) + ' MB' : Math.ceil(n / 1e3) + ' kB');
+const capital = text => text[0].toUpperCase() + text.slice(1);
+const count = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+const names3 = list => new Intl.ListFormat('en').format(list);
+
+function failed(err) { if (err.status === 401) signOut(); else toast(err.message, 8); }
 
 // a button that runs something once at a time and says what went wrong
 function button(label, onclick, kind) {
   const b = el('button', { className: 'btn' + (kind ? ' ' + kind : ''), type: 'button', textContent: label });
   b.onclick = async () => {
     b.disabled = true;
-    try { await onclick(); } catch (err) { if (err.status === 401) signOut(); else toast(err.message); }
+    try { await onclick(); } catch (err) { failed(err); }
     b.disabled = false;
   };
   return b;
 }
 const danger = (label, question, run) => button(label, async () => { if (confirm(question)) await run(); }, 'danger');
+// something already chosen, that a press takes away again
+function chip(text, run) {
+  const b = button('', run, 'chip');
+  b.ariaLabel = 'Remove ' + text;
+  const x = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  x.setAttribute('viewBox', '0 0 10 10');
+  path.setAttribute('d', 'M1 1l8 8M9 1L1 9');
+  x.append(path);
+  b.append(text, x);
+  return b;
+}
 const input = (label, value, type) => el('input', { type: type || 'text', value: value ?? '', ariaLabel: label, placeholder: label });
+const amount = (label, value, min = 0, max = '') => el('input', { type: 'number', value: value ?? '', ariaLabel: label, min, max, required: true });
 const field = (label, control) => el('label', { className: 'field' }, el('span', { textContent: label }), control);
 const check = (label, checked) => { const box = el('input', { type: 'checkbox', checked: !!checked }); return { box, label: el('label', {}, box, label) }; };
+const box = (label, checked, disabled) => el('input', { type: 'checkbox', checked: !!checked, disabled: !!disabled, ariaLabel: label });
 const select = (label, options, value) => {
   const s = el('select', { ariaLabel: label }, options.map(([v, t]) => el('option', { value: v, textContent: t })));
-  s.value = value ?? '';
+  if (value != null) s.value = value; // otherwise the first one
   return s;
 };
+
+// saves a control as soon as it changes, one save at a time, and puts it back if that fails
+let saving = Promise.resolve();
+function live(control, save) {
+  const key = control.type === 'checkbox' ? 'checked' : 'value';
+  let last = control[key];
+  control.onchange = () => {
+    if (!control.reportValidity()) return;
+    const now = control[key];
+    saving = saving.then(async () => {
+      try {
+        await save(now);
+        last = now;
+        toast('Saved');
+      } catch (err) {
+        control[key] = last;
+        failed(err);
+      }
+    });
+  };
+  return control;
+}
 
 async function call(url, options = {}, auth = token) {
   const headers = { 'Content-Type': 'application/json', apikey: server ? server.supabase_anon_key : '', ...options.headers };
   if (auth) headers.Authorization = 'Bearer ' + auth;
   const res = await fetch(url, { ...options, headers });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error((body && (body.error || body.msg || body.message)) || 'request failed'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error((body && (body.error || body.msg || body.message)) || 'request failed'), { status: res.status, code: body && body.code });
   return body;
 }
 const send = (url, body, method, headers) => call(url, { method: method || (body ? 'POST' : 'GET'), body: body ? JSON.stringify(body) : undefined, headers });
@@ -58,49 +117,96 @@ const rpc = (name, args) => send(server.supabase_url + '/rest/v1/rpc/' + name, a
 const rest = (path, body, method, headers) => send(server.supabase_url + '/rest/v1/' + path, body, method, headers);
 const me = () => JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
 
-function show(...nodes) { $('main').replaceChildren(...nodes.flat(Infinity).filter(Boolean)); }
-function go(p) { page = p; render(); }
+// key names what is on screen: coming to something new starts at its top, redrawing it doesn't
+let shown = '';
+function show(key, ...nodes) {
+  $('main').replaceChildren(...nodes.flat(Infinity).filter(Boolean));
+  $('main').ariaBusy = 'false';
+  $('main').className = $('nav').hidden ? 'door' : '';
+  const heading = $('main').querySelector('h1');
+  if (heading) document.title = $('nav').hidden ? 'Percolate admin' : heading.textContent + ' · Percolate admin';
+  if (key === shown) return;
+  shown = key;
+  window.scrollTo(0, 0);
+  if (heading && document.activeElement === document.body) heading.focus({ preventScroll: true });
+}
+function go(p) { page = p; return render(); }
 
+const SECTIONS = ['Overview', 'Members', 'Books', 'Sharing', 'Jobs', 'Duplicates', 'Reports', 'Backups', 'Updates', 'Server', 'Settings'];
+let counts = {};
+function drawNav() {
+  const nav = $('nav');
+  if (!nav.childElementCount) {
+    nav.append(el('strong', { textContent: 'Percolate' }),
+      ...SECTIONS.map(p => el('button', { type: 'button', id: 'nav-' + p, onclick: () => go(p) }, p, el('small'))),
+      el('button', { type: 'button', className: 'out', textContent: 'Sign out', onclick: signOut }));
+  }
+  const was = nav.hidden;
+  nav.hidden = false;
+  for (const p of SECTIONS) {
+    const b = $('nav-' + p), n = counts[p] || 0;
+    if (n || b.lastChild.textContent) b.lastChild.textContent = n || '';
+    b.ariaLabel = n ? `${p}, ${n} waiting` : null;
+    if (p === page && (was || b.ariaCurrent !== 'page')) b.scrollIntoView({ block: 'nearest', inline: 'center' });
+    b.ariaCurrent = p === page ? 'page' : null;
+  }
+}
+// the numbers beside the sections come from here
+async function overview() {
+  const o = await api('/admin/overview');
+  counts = { Jobs: o.failed_jobs, Duplicates: o.duplicates, Reports: o.open_reports };
+  return o;
+}
+
+let turn = 0;
 async function render() {
+  const mine = ++turn, asked = page;
+  if (!$('nav').hidden) { drawNav(); $('main').ariaBusy = 'true'; }
   try {
-    const content = await pages[page]();
-    $('nav').hidden = false;
-    $('nav').replaceChildren(el('strong', { textContent: 'Percolate' }),
-      ...Object.keys(pages).map(p => el('button', { type: 'button', textContent: p, ariaCurrent: p === page ? 'page' : null, onclick: () => go(p) })),
-      el('button', { type: 'button', textContent: 'Sign out', onclick: signOut }));
-    show(content);
-    window.scrollTo(0, 0);
+    const content = await pages[asked]();
+    if (mine !== turn) return; // they have gone somewhere else since
+    drawNav();
+    show(asked, content);
+    // everything else that could have changed the numbers
+    if (asked !== 'Overview' && asked !== 'Jobs') overview().then(() => { if (token) drawNav(); }, () => {});
   } catch (err) {
+    if (mine !== turn) return;
     if (err.status === 401) signOut();
     else if (err.status === 403 && token && me().aal !== 'aal2') secondFactor().catch(signOut);
     else if (err.status === 403 && token) notAdmin();
-    else show(h1('Couldn’t load'), note(err.message), button('Try again', render, 'main'));
+    else show('error', h1('Couldn’t load'), note(err.message), button('Try again', render, 'main'));
   }
 }
 
-function form(title, text, fields, label, submit) {
-  const problem = el('p', { className: 'bad' });
-  const inputs = fields.map(f => el('input', { placeholder: f.label, ariaLabel: f.label, type: f.type || 'text', autocomplete: f.auto || 'off', required: true }));
-  const f = el('form', {}, h1(title), note(text), inputs, el('button', { className: 'btn main', textContent: label }), problem);
+const brand = () => el('p', { className: 'brand', textContent: 'Percolate' });
+function form(title, text, fields, label, submit, extra) {
+  const problem = el('p', { className: 'bad', role: 'alert' });
+  const inputs = fields.map(f => el('input', { type: f.type || 'text', inputMode: f.mode || '', autocomplete: f.auto || 'off', required: true }));
+  const go = el('button', { className: 'btn main', textContent: label });
+  const f = el('form', {}, h1(title), note(text), extra, fields.map((x, i) => field(x.label, inputs[i])), go, problem);
   f.onsubmit = async e => {
     e.preventDefault();
+    go.disabled = true;
+    problem.textContent = '';
     try { await submit(inputs.map(i => i.value.trim())); } catch (err) { problem.textContent = err.message; }
+    go.disabled = false;
   };
   $('nav').hidden = true;
-  show(f);
+  show(title, brand(), f);
+  inputs[0].focus();
 }
 function keep(t) { token = t; sessionStorage.setItem('token', t); }
-function signOut() { token = null; sessionStorage.removeItem('token'); askEmail(); }
+function signOut() { turn++; counts = {}; page = 'Overview'; token = null; sessionStorage.removeItem('token'); askEmail(); }
 function notAdmin() {
   $('nav').hidden = true;
-  show(h1('You’re not an admin'), note('This page is only for the people who run this server. Everything else is in the Steeped app.'),
+  show('not admin', brand(), h1('You’re not an admin'), note('This page is only for the people who run this server. Everything else is in the Steeped app.'),
     button('Sign out', signOut, 'main'));
 }
 
 function askEmail() {
   form('Percolate admin', 'We’ll email you a code.', [{ label: 'Email', type: 'email', auto: 'email' }], 'Send code', async ([email]) => {
     await call(server.auth_url + '/otp', { method: 'POST', body: JSON.stringify({ email, create_user: false }) }, null);
-    form('Check your email', 'Enter the code we sent.', [{ label: 'Code', auto: 'one-time-code' }], 'Sign in', async ([code]) => {
+    form('Check your email', 'Enter the code we sent.', [{ label: 'Code', auto: 'one-time-code', mode: 'numeric' }], 'Sign in', async ([code]) => {
       const s = await call(server.auth_url + '/verify', { method: 'POST', body: JSON.stringify({ type: 'email', email, token: code }) }, null);
       keep(s.access_token);
       await secondFactor();
@@ -120,36 +226,13 @@ async function secondFactor() {
     await render();
   };
   if (factor) {
-    form('Second step', 'Enter the code from your authenticator app.', [{ label: '6-digit code', auto: 'one-time-code' }], 'Continue', ([c]) => verify(factor.id, c));
+    form('Second step', 'Enter the code from your authenticator app.', [{ label: '6-digit code', auto: 'one-time-code', mode: 'numeric' }], 'Continue', ([c]) => verify(factor.id, c));
     return;
   }
   const made = await authCall('/factors', { factor_type: 'totp', friendly_name: 'admin ' + Date.now() });
-  form('Protect your account', 'Add this key to an authenticator app, then enter its code: ' + made.totp.secret,
-    [{ label: '6-digit code', auto: 'one-time-code' }], 'Turn on', ([c]) => verify(made.id, c));
+  form('Protect your account', 'Add this key to an authenticator app, then enter the code it shows.',
+    [{ label: '6-digit code', auto: 'one-time-code', mode: 'numeric' }], 'Turn on', ([c]) => verify(made.id, c),
+    el('p', { className: 'code', textContent: made.totp.secret }));
 }
 
 async function queue(kind) { await api('/admin/jobs', { kind }); toast('Started'); }
-
-pages.Overview = async () => {
-  const [o, backups] = await Promise.all([api('/admin/overview'), api('/admin/backups').catch(() => null)]);
-  const attention = [];
-  if (backups) {
-    const last = backups.backups[0];
-    if (!last || Date.now() - new Date(last.at) > 48 * 3600 * 1000) {
-      attention.push(row(last ? 'The last backup is old' : 'There is no backup yet', last ? when(last.at) : '', button('Back up now', () => queue('backup'))));
-    }
-  } else {
-    attention.push(row('Backups are off', 'Set a backup folder and key in the server’s settings.'));
-  }
-  const scan = o.jobs.find(j => j.kind === 'scan' && j.status === 'done');
-  const missing = scan && scan.detail && scan.detail.missing;
-  if (missing && missing.length !== 0) attention.push(row('Files are missing', (missing.length || missing) + ' in the last scan', button('Scan again', () => queue('scan'))));
-  if (o.failed_jobs) attention.push(row(o.failed_jobs + ' failed jobs', 'In the last week', button('Open', () => go('Server'))));
-  if (o.duplicates) attention.push(row(o.duplicates + ' files stored twice', 'Same content in two places', button('Open', () => go('Books'))));
-  if (o.open_reports) attention.push(row(o.open_reports + ' open reports', 'Waiting for review', button('Open', () => go('Reports'))));
-  return [h1('Overview'), h2('Needs your attention'), list(attention, 'Nothing needs you right now'),
-    h2('Right now'),
-    list([row(`${o.streams.active} of ${o.streams.limit} streams in use`, '', button('Open', () => go('Server'))),
-      o.disk ? row(`Disk: ${size(o.disk.total_bytes - o.disk.free_bytes)} of ${size(o.disk.total_bytes)} used`, '') : null,
-      row(`Books: ${o.books}, members: ${o.members}`, '')].filter(Boolean))];
-};

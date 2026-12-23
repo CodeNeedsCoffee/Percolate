@@ -1,4 +1,3 @@
 'use strict';
-// the code is after the #, so it is never sent to the server or written to a log
-document.getElementById('address').textContent = location.origin;
-document.getElementById('code').textContent = location.hash.slice(1) || 'missing: ask for a new link';
+// Links sent before the invite page moved. The code is after the #, so no server or log sees it.
+location.replace('../invite' + location.hash);

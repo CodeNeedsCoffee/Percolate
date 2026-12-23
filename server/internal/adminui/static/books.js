@@ -6,55 +6,49 @@ const names = text => text.split(',').map(s => s.trim()).filter(Boolean);
 const number = text => (String(text).trim() === '' ? null : Number(text));
 
 pages.Books = async () => {
-  const books = await rpc('admin_books', { p_query: bookQuery, p_offset: bookPage * 50, p_filter: bookFilter });
+  const [books, releases] = await Promise.all([rpc('admin_books', { p_query: bookQuery, p_offset: bookPage * 50, p_filter: bookFilter }), rpc('admin_releases')]);
   const search = input('Title, author or series', bookQuery);
   const filter = select('Show', [['', 'All books'], ['unrated', 'No age rating'], ['offered', 'Offered by members'], ['deleted', 'Deleted']], bookFilter);
   const find = () => { bookQuery = search.value.trim(); bookFilter = filter.value; bookPage = 0; picked.clear(); render(); };
   search.onkeydown = e => { if (e.key === 'Enter') find(); };
   filter.onchange = find;
 
+  const chosen = el('p', { className: 'soft', role: 'status' });
+  const selected = () => { chosen.textContent = picked.size ? count(picked.size, 'book') + ' selected.' : 'Tick books in the list above first.'; };
+  selected();
   const rows = books.map(b => {
     const tick = check('', picked.has(b.id));
     tick.box.ariaLabel = 'Select ' + b.title;
-    tick.box.onchange = () => (tick.box.checked ? picked.add(b.id) : picked.delete(b.id));
+    tick.box.onchange = () => { tick.box.checked ? picked.add(b.id) : picked.delete(b.id); selected(); };
     const extra = bookFilter === 'offered'
       ? button('Accept', async () => { await rpc('accept_offered_book', { p_book: b.id }); toast('It’s yours now'); await render(); })
       : null;
     return el('div', { className: 'row' }, tick.label,
-      el('div', {}, el('b', { textContent: b.title }), el('small', { textContent:
-        [b.authors.join(', '), b.series && `${b.series} ${b.sequence ?? ''}`, b.min_age == null ? 'not rated' : b.min_age + '+', b.owner || 'shared catalog'].filter(Boolean).join(' · ') })),
+      el('div', { className: 'text' }, el('b', { textContent: b.title }), el('small', { textContent:
+        [b.authors.join(', '), b.series && `${b.series} ${b.sequence ?? ''}`.trim(), b.min_age == null ? 'not rated' : b.min_age + '+', b.owner || 'shared catalog'].filter(Boolean).join(', ') })),
       extra, button('Edit', () => editBook(b)));
   });
 
-  const age = input('Age rating', '', 'number'), tags = input('Tags, separated by commas'), series = input('Series');
+  const age = el('input', { type: 'number', min: 0, max: 18, ariaLabel: 'Age rating' }), tags = input('Tags, separated by commas'), series = input('Series');
   const bulk = button('Apply to selected', async () => {
     const patch = {};
     if (age.value !== '') patch.min_age = Number(age.value);
     if (tags.value.trim()) patch.tags = names(tags.value);
     if (series.value.trim()) patch.series = series.value.trim();
     if (!picked.size || !Object.keys(patch).length) return toast('Select books and fill in something to change');
-    if (!confirm(`Change ${picked.size} books? Tags replace the ones they have.`)) return;
+    if (!confirm(`Change ${count(picked.size, 'book')}? Tags replace the ones they have.`)) return;
     await rpc('admin_edit_books', { p_books: [...picked], p_patch: patch });
     picked.clear();
     toast('Saved');
     await render();
   });
 
-  return [h1('Books'), tools(search, filter, button('Search', find)), list(rows, 'No books match'),
+  return [h1('Books'), note('Every member’s books, by title, rating and owner.'), tools(search, filter, button('Search', find)), list(rows, 'No books match'),
     tools(bookPage > 0 ? button('Previous', () => { bookPage--; render(); }) : null,
       books.length === 50 ? button('Next', () => { bookPage++; render(); }) : null),
-    h2('Change several at once'), tools(age, tags, series, bulk),
-    h2('Upload a book'), uploader(), h2('Stored twice'), await duplicates()];
+    h2('Change several at once'), chosen, tools(field('Age rating', age), field('Tags', tags), field('Series', series), bulk),
+    h2('Upload a book'), uploader(), tidyNames(), releaseDates(releases)];
 };
-
-async function duplicates() {
-  const groups = await rpc('admin_duplicates');
-  return list(groups.flatMap(copies => copies.map((c, i) => row((i ? '↳ ' : '') + c.title, `${c.owner || 'shared catalog'}, ${size(c.size_bytes)}, ${c.path}`,
-    danger('Delete this copy', `Delete “${c.title}” of ${c.owner || 'the catalog'}? It can be restored for 30 days.`, async () => {
-      await rpc('admin_trash_book', { p_book: c.id });
-      await render();
-    })))), 'No file is stored twice');
-}
 
 async function editBook(b) {
   const [warnings, chapters] = await Promise.all([rest('content_warnings?select=slug,label&order=label'), rpc('admin_chapters', { p_book: b.id })]);
@@ -99,7 +93,7 @@ async function editBook(b) {
     }))), 'No other books match'));
   });
 
-  show(tools(button('Back', () => render())), h1(b.title), note('Owned by ' + (b.owner || 'the shared catalog')),
+  show('book ' + b.id, back('Back to books', () => render()), h1(b.title), note('Owned by ' + (b.owner || 'the shared catalog')),
     Object.entries(f).map(([k, control]) => field(control.ariaLabel, control)),
     h2('Content warnings'), el('div', { className: 'checks' }, boxes.map(x => x.label)), tools(save),
     h2('Chapters'), note('One per line: hours:minutes:seconds, then the title.'), marks, tools(saveChapters),
@@ -108,6 +102,31 @@ async function editBook(b) {
     h2(b.deleted_at ? 'Deleted' : 'Delete'), tools(b.deleted_at
       ? button('Restore', async () => { await rpc('admin_trash_book', { p_book: b.id, p_restore: true }); toast('Restored'); render(); })
       : danger('Delete book', `Delete “${b.title}”? It can be restored for 30 days.`, async () => { await rpc('admin_trash_book', { p_book: b.id }); render(); })));
+}
+
+function tidyNames() {
+  const kind = select('Kind of name', [['people', 'Authors and narrators'], ['series', 'Series'], ['tags', 'Tags']], 'people');
+  const match = input('Filter'), found = el('div');
+  const showNames = async () => {
+    const all = (await rpc('admin_names', { p_kind: kind.value })).filter(n => n.name.toLowerCase().includes(match.value.trim().toLowerCase()));
+    found.replaceChildren(list(all.slice(0, 40).map(n => row(n.name, count(n.books, 'book'), button('Rename', async () => {
+      const to = prompt('New name. Using another’s name merges the two.', n.name);
+      if (!to) return;
+      await rpc('admin_rename', { p_kind: kind.value, p_id: n.id, p_name: to });
+      await showNames();
+    }))), 'Nothing matches'));
+  };
+  return [h2('Tidy names'), note('Fix a spelling, or merge two spellings of one name.'), tools(kind, match, button('Show', showNames)), found];
+}
+
+function releaseDates(releases) {
+  const title = input('Title'), series = input('Series'), author = input('Author'), date = input('Release date', '', 'date');
+  const format = select('Format', [['audiobook', 'Audiobook'], ['ebook', 'Ebook'], ['print', 'Print'], ['comic', 'Comic']], 'audiobook');
+  const add = button('Add release', after(() => rpc('admin_save_release', { p_title: title.value.trim(), p_format: format.value,
+    p_date: date.value || null, p_series: series.value, p_author: author.value })));
+  return [h2('Release dates'), list(releases.map(r => row(r.title, [r.format, r.release_date || 'no date yet', r.series, r.author].filter(Boolean).join(', '),
+    r.source === 'manual' ? button('Remove', after(() => rpc('admin_delete_release', { p_release: r.id }))) : null)), 'No releases yet'),
+  tools(title, format, date, series, author, add)];
 }
 
 function uploader() {

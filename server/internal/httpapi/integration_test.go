@@ -277,6 +277,31 @@ func TestAdminRoutes(t *testing.T) {
 			t.Errorf("%s as a member: %d", path, code)
 		}
 	}
+	// the overview counts what its pages list: not cancelled jobs, nor copies of deleted books
+	overview := func() (failed, twice float64) {
+		_, _, raw := w.call("GET", "/api/v1/admin/overview", "", nil, map[string]string{"Authorization": "Bearer " + tokenAt(t, admin, "aal2")})
+		var o struct {
+			Failed float64 `json:"failed_jobs"`
+			Twice  float64 `json:"duplicates"`
+		}
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatal(err)
+		}
+		return o.Failed, o.Twice
+	}
+	failed, twice := overview()
+	w.exec(`insert into public.jobs (kind, status, error) values ('scan', 'failed', 'cancelled'), ('scan', 'failed', 'broken')`)
+	w.exec(`insert into public.books (id, title) values ($1, 'One'), ($2, 'Two')`, id(210), id(211))
+	defer w.exec(`delete from public.books where id in ($1, $2)`, id(210), id(211))
+	w.exec(`insert into public.media_files (book_id, kind, storage_key, mime_type, size_bytes, sha256)
+		values ($1, 'audio', 'twice/1.m4b', 'audio/mp4', 1, sha256('twice')), ($2, 'audio', 'twice/2.m4b', 'audio/mp4', 1, sha256('twice'))`, id(210), id(211))
+	if f, d := overview(); f != failed+1 || d != twice+1 {
+		t.Errorf("counts: %v failed and %v twice, from %v and %v", f, d, failed, twice)
+	}
+	w.exec(`update public.books set deleted_at = now() where id = $1`, id(211))
+	if _, d := overview(); d != twice {
+		t.Errorf("a deleted copy still counts: %v", d)
+	}
 	// the name and limit chosen on the admin page are used
 	w.exec(`update public.server_settings set value = '"Home shelf"' where key = 'server_name'`)
 	defer w.exec(`update public.server_settings set value = '""' where key = 'server_name'`)

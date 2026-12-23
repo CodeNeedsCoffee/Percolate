@@ -1,124 +1,153 @@
 'use strict';
 const after = run => async () => { await run(); await render(); };
 
+// ---------- jobs ----------
+const JOBS = { scan: 'Folder scan', backup: 'Backup', convert: 'Comic conversion', import: 'Import', metadata: 'Book details' };
+const jobName = j => (JOBS[j.kind] || j.kind) + (j.detail && j.detail.plugin ? ': ' + j.detail.plugin : '');
+function jobResult(j) {
+  const d = j.detail || {};
+  if (j.kind === 'scan') return [d.checked != null && count(d.checked, 'file') + ' checked', d.moved && count(Array.isArray(d.moved) ? d.moved.length : d.moved, 'file') + ' moved', missingIn(j) && count(missingIn(j), 'book') + ' with missing files'].filter(Boolean).join(', ');
+  if (j.kind === 'backup') return d.books_copied == null ? '' : count(d.books_copied, 'new file') + ' copied';
+  if (j.kind === 'convert') return d.converted == null ? '' : count(d.converted, 'file') + ' converted';
+  return '';
+}
+
+pages.Jobs = async () => {
+  const [o, settings] = await Promise.all([overview(), rpc('admin_settings')]);
+  const cancelled = j => j.status === 'failed' && j.error === 'cancelled';
+  const recent = j => Date.now() - new Date(j.created_at) < 7 * 864e5;
+  const failures = o.jobs.filter(j => j.status === 'failed' && !cancelled(j) && recent(j));
+  const waiting = o.jobs.filter(j => j.status === 'queued' || j.status === 'running');
+  const finished = o.jobs.filter(j => !failures.includes(j) && !waiting.includes(j));
+  const lost = missingIn(newestScan(o)) ? [...new Set([newestScan(o).detail.missing].flat())] : [];
+  const found = lost.length ? await rest(`books?id=in.(${lost.slice(0, 50).join()})&select=id,title`) : [];
+  return [h1('Jobs'), note('Scans, conversions, backups and imports.'),
+    h2('Failed'), list(failures.map(j => tagged('bad', 'Failed', row(jobName(j), [capital(j.error || 'no reason given'), 'Started ' + when(j.created_at)],
+      button('Retry', after(() => rpc('admin_job', { p_job: j.id, p_action: 'retry' })))))), 'Nothing failed this week'),
+    lost.length ? [h2('Books with missing files'), note('The last scan couldn’t find their files. Put them back, or delete the book.'),
+      list([...found.map(b => row(b.title)), lost.length > found.length ? row(count(lost.length - found.length, 'other book'), 'Deleted since, or private to its owner') : null].filter(Boolean))] : null,
+    h2('Waiting'), list(waiting.map(j => (j.status === 'running'
+      ? tagged('ok', 'Running', row(jobName(j), 'Started ' + when(j.created_at)))
+      : tagged('warn', 'Queued', row(jobName(j), 'Added ' + when(j.created_at), button('Cancel', after(() => rpc('admin_job', { p_job: j.id, p_action: 'cancel' }))))))), 'Nothing is waiting'),
+    h2('Start now'), list([
+      row('Scan folders', 'Finds files that moved or went missing', button('Scan now', after(() => queue('scan')))),
+      row('Convert comics', `CBR files phones can’t open. Also runs nightly after ${settings.nightly_hour}:00 UTC`, button('Convert now', after(() => queue('convert')))),
+    ]),
+    h2('Finished'), list(finished.map(j => tagged(cancelled(j) ? 'soft' : j.status === 'failed' ? 'bad' : 'ok', cancelled(j) ? 'Cancelled' : j.status === 'failed' ? 'Failed' : 'Done',
+      row(jobName(j), [jobResult(j) || (cancelled(j) ? '' : j.error), when(j.created_at)].filter(Boolean).join(', ')))), 'No jobs yet')];
+};
+
+// ---------- the same file stored twice ----------
+pages.Duplicates = async () => {
+  // a book in many parts comes back once for every part, so sets of the same books are joined up
+  const sets = new Map();
+  for (const copies of await rpc('admin_duplicates')) {
+    const key = copies.map(c => c.id).sort().join();
+    const set = sets.get(key) || sets.set(key, copies.map(c => ({ ...c, size_bytes: 0 }))).get(key);
+    for (const c of copies) set.find(x => x.id === c.id).size_bytes += c.size_bytes;
+  }
+  const folder = path => path.split('/').slice(0, -1).join('/') || path;
+  const parts = [...sets.values()].map((copies, n) => {
+    if (copies.length < 2) return [h2(copies[0].title), list([row('Stored twice inside one book', folder(copies[0].path))])];
+    let keep = copies[0].id;
+    const choices = copies.map(c => el('label', { className: 'row' },
+      el('input', { type: 'radio', name: 'copy' + n, checked: c.id === keep, onchange: () => { keep = c.id; } }),
+      el('div', { className: 'text' }, el('b', { textContent: c.owner ? c.owner + '’s copy' : 'The shared catalog’s copy' }), el('small', { textContent: `${folder(c.path)}, ${size(c.size_bytes)}` }))));
+    const group = el('div', { className: 'list', role: 'radiogroup', ariaLabel: 'Copy of ' + copies[0].title + ' to keep' }, choices);
+    return [h2(copies[0].title), group, tools(button('Keep the selected copy', async () => {
+      const others = copies.filter(c => c.id !== keep);
+      if (!confirm(`Delete the other ${others.length === 1 ? 'copy' : 'copies'}? ${names3(others.map(c => c.owner || 'the shared catalog'))} will no longer have “${copies[0].title}”. It can be restored for 30 days.`)) return;
+      for (const c of others) await rpc('admin_trash_book', { p_book: c.id });
+      toast('Kept one copy');
+      await render();
+    }, n ? '' : 'main'))];
+  });
+  return [h1('Duplicates'), note('Same content, stored twice. Keep one copy; the others go to Deleted under Books for 30 days.'),
+    parts.length ? parts : list([row('No file is stored twice')])];
+};
+
+// ---------- reports ----------
 pages.Reports = async () => {
   const [reports, suggestions] = await Promise.all([
     rpc('admin_reports'),
     rest('rating_suggestions?status=eq.pending&select=id,warning,spice,books!inner(title,owner_id)&books.owner_id=is.null'),
   ]);
-  return [h1('Reports'), list(reports.map(r => row(`${r.subject_type}: ${r.content || 'already gone'}`,
-    `${r.author ? 'by ' + r.author + '. ' : ''}${r.reporter} says: ${r.reason} (${when(r.created_at)})`,
-    r.subject_type === 'profile' ? button('Members', () => go('Members'))
-      : danger('Remove it', 'Remove what was reported?', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: true }))),
-    button('Dismiss', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: false }))))), 'No open reports'),
+  const kinds = { review: 'Review', post: 'Circle post', bookmark: 'Highlight or note', profile: 'Profile', book: 'Book', plugin: 'Plugin' };
+  return [h1('Reports'), note('Things members asked you to look at.'),
+    h2('Open'), list(reports.map(r => row((kinds[r.subject_type] || r.subject_type) + (r.author ? ' by ' + r.author : ''),
+      [r.content ? `“${r.content}”` : 'Already gone', `${r.reporter} says: ${r.reason}`, 'Reported ' + when(r.created_at)],
+      r.subject_type === 'profile' ? button('Open members', () => go('Members'))
+        : danger('Remove it', 'Remove what was reported?', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: true }))),
+      button('Dismiss', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: false }))))), 'No open reports'),
     h2('Rating suggestions for catalog books'), list(suggestions.map(s => row(s.books.title, s.warning ? 'Warning: ' + s.warning : 'Spice level ' + s.spice,
       button('Approve', after(() => rpc('decide_suggestion', { p_id: s.id, p_approve: true }))),
       button('Decline', after(() => rpc('decide_suggestion', { p_id: s.id, p_approve: false }))))), 'None waiting')];
 };
 
+// ---------- backups ----------
+const getPlugins = () => api('/admin/plugins').catch(err => { if (err.status === 501) return null; throw err; });
+
+pages.Backups = async () => {
+  const [backups, settings, addons] = await Promise.all([
+    api('/admin/backups').catch(err => { if (err.status === 501) return null; throw err; }), rpc('admin_settings'), getPlugins()]);
+  if (!backups) {
+    return [h1('Backups'), h2('Schedule'), list([tagged('bad', 'Off', row('Backups are off',
+      'To turn them on, set PERCOLATE_BACKUP_DIR and PERCOLATE_BACKUP_KEY where the server runs, then restart it.'))])];
+  }
+  const last = backups.backups[0];
+  const senders = addons ? addons.plugins.filter(p => p.kind === 'backup' && p.approved).map(p => p.name) : [];
+  const result = el('p', { role: 'status' });
+  const checkRow = row('Newest backup', 'Decrypts it and makes sure it’s complete. Nothing is restored.', last ? button('Check it now', async () => {
+    result.className = '';
+    result.textContent = 'Checking…';
+    try {
+      const r = await api('/admin/backups/check', {});
+      result.className = r.ok ? 'ok' : 'bad';
+      result.textContent = r.ok ? `${r.name} decrypts and is complete.` : `Problem: ${r.problem}.`;
+    } catch (err) { result.textContent = ''; throw err; }
+  }, 'main') : null);
+  return [h1('Backups'), note(last ? `The last one was made ${when(last.at)}.` : 'None has been made yet.'),
+    h2('Schedule'), list([
+      tagged('ok', 'On', row('Database', `Every night after ${settings.nightly_hour}:00 UTC, newest 30 kept`, button('Back up now', after(() => queue('backup'))))),
+      tagged('ok', 'On', row('New or changed books', 'Once a week, along with that night’s backup')),
+      tagged('ok', 'On', row('Encryption', 'Everything is encrypted before it’s written')),
+      row('Copies elsewhere', senders.length ? 'Sent by ' + names3(senders) : 'No backup plugin is approved. Until one is, copy the backup folder off this machine yourself.', button('Plugins', () => go('Settings'))),
+    ]),
+    h2('Check it works'), list([checkRow]), result,
+    h2('Kept'), list(backups.backups.map(b => row(capital(when(b.at)), `${b.name}, ${size(b.bytes)}`)), 'No backups yet')];
+};
+
+// ---------- updates ----------
+pages.Updates = async () => {
+  const u = await api('/admin/update');
+  newer = u.newer ? u.latest : null;
+  const line = u.newer
+    ? tagged('warn', 'Update', row(`Version ${u.latest} is ready`, `You have ${u.current}. Back up first, then update where the server runs.`,
+      u.url ? el('a', { className: 'btn', href: u.url, target: '_blank', rel: 'noopener noreferrer', textContent: 'What changed' }) : null, button('Back up now', () => queue('backup'))))
+    : u.latest ? tagged('ok', 'Done', row('Up to date', 'Version ' + u.current))
+      : row('Nothing has been released yet', 'You run ' + u.current);
+  return [h1('Updates'), h2('Server'), list([line]),
+    tools(note(`Checked ${when(u.checked_at)}. The answer is kept for six hours.`))];
+};
+
+// ---------- the machine ----------
 pages.Server = async () => {
-  const [health, streams, o, logs, backups, members] = await Promise.all([api('/admin/health'), api('/admin/streams'), api('/admin/overview'),
-    api('/admin/logs'), api('/admin/backups').catch(() => null), rpc('admin_members')]);
+  const [health, streams, logs, members, deliveries, audit] = await Promise.all([api('/admin/health'), api('/admin/streams'),
+    api('/admin/logs'), rpc('admin_members'), rpc('admin_deliveries'), rpc('admin_audit')]);
   const name = id => (members.find(m => m.id === id) || {}).display_name || 'someone';
   const rate = s => size(s.bytes / Math.max(1, (Date.now() - new Date(s.started_at)) / 1000)) + ' a second';
-  const checked = el('p', { role: 'status' }), updates = el('p', { role: 'status' });
-  const jobs = o.jobs.map(j => row(`${j.kind}: ${j.status}`, j.error || when(j.created_at),
-    j.status === 'queued' ? button('Cancel', after(() => rpc('admin_job', { p_job: j.id, p_action: 'cancel' }))) : null,
-    j.status === 'failed' ? button('Retry', after(() => rpc('admin_job', { p_job: j.id, p_action: 'retry' }))) : null));
-  return [h1('Server'), tools(button('Refresh', render)),
-    list([row('Version ' + health.version, `Running for ${(health.uptime_seconds / 3600).toFixed(1)} hours`),
-      row('Database', health.database ? 'Answering' : 'Not answering'),
-      row('Converter', health.ffmpeg ? 'Installed' : 'ffmpeg is missing'),
-      health.disk ? row('Disk', `${size(health.disk.free_bytes)} free of ${size(health.disk.total_bytes)}`) : null].filter(Boolean)),
+  const hours = health.uptime_seconds / 3600;
+  const good = (ok, title, yes, no) => tagged(ok ? 'ok' : 'bad', ok ? 'OK' : 'Problem', row(title, ok ? yes : no));
+  return [h1('Server'), note(`Version ${health.version}, running for ${hours < 48 ? count(Math.floor(hours), 'hour') : count(Math.floor(hours / 24), 'day')}.`),
+    h2('Health'), list([good(health.database, 'Database', 'Answering', 'Not answering'),
+      good(health.ffmpeg, 'Audio converter', 'Installed', 'ffmpeg is missing'), health.disk ? diskRow(health.disk) : null].filter(Boolean)),
     h2(`Streams: ${streams.streams.length} of ${streams.limit}`), list(streams.streams.map(s => row(name(s.user_id),
-      `since ${when(s.started_at)}, ${size(s.bytes)} sent, about ${rate(s)}`)), 'Nobody is streaming'),
-    h2('Backups'), backups ? [tools(button('Back up now', after(() => queue('backup'))), button('Check the newest', async () => {
-      checked.textContent = 'Checking…';
-      const r = await api('/admin/backups/check', {});
-      checked.textContent = r.ok ? `${r.name} decrypts and is complete.` : `Problem: ${r.problem}`;
-    })), checked, list(backups.backups.map(b => row(b.name, `${size(b.bytes)}, ${when(b.at)}`)), 'No backups yet')] : note('Backups are off.'),
-    h2('Jobs'), tools(button('Scan folders now', after(() => queue('scan'))), button('Convert comics now', after(() => queue('convert'))),
-      button('Check for updates', async () => {
-        const u = await api('/admin/update');
-        updates.textContent = u.newer ? `A newer version, ${u.latest}, is out. You run ${u.current}.` : `No newer release than ${u.current}.`;
-      })), updates, list(jobs, 'No jobs yet'),
-    h2('Recent warnings and errors'), list(logs.lines.slice(0, 50).map(l => row(l.message, `${l.level}, ${when(l.at)}`)), 'None since the server started')];
-};
-
-pages.Settings = async () => {
-  const s = await rpc('admin_settings');
-  const d = s.member_defaults || {};
-  const name = input('Server name', s.server_name), contact = input('Contact for complaints about content', s.contact);
-  const notice = el('textarea', { value: s.notice || '', ariaLabel: 'Message shown to members' });
-  const streams = input('Streams at once', s.max_streams, 'number');
-  const storage = input('Storage per member (GB)', +(s.default_storage_bytes / 1073741824).toFixed(1), 'number');
-  const hour = input('Nightly work starts at (hour, UTC)', s.nightly_hour, 'number');
-  const upload = check('Upload', d.can_upload), share = check('Share', d.can_share);
-  const invites = input('Invites', d.invite_limit || 0, 'number');
-  const save = button('Save', async () => {
-    await rpc('admin_save_settings', { p_settings: {
-      server_name: name.value.trim(), contact: contact.value.trim(), notice: notice.value.trim(), max_streams: Number(streams.value),
-      default_storage_bytes: Math.round(Number(storage.value) * 1073741824), nightly_hour: Number(hour.value),
-      member_defaults: { can_upload: upload.box.checked, can_share: share.box.checked, invite_limit: Number(invites.value) || 0 },
-    } });
-    toast('Saved');
-  }, 'main');
-  return [h1('Settings'), [name, contact, notice, streams, storage, hour].map(c => field(c.ariaLabel, c)),
-    h2('New members can'), tools(upload.label, share.label, field('Invites they may send', invites)), tools(save),
-    h2('Notices to admins'), note('Admins get a notice when a job fails.'),
-    tools(button('Send me a test notice', async () => { await rpc('admin_test_notice'); toast('Sent; look in the app'); }))];
-};
-
-// plugins the host's chosen catalog offers; shown only when one is set
-function catalogSection() {
-  const found = el('div');
-  return [h2('Plugin catalog'), tools(button('Browse', async () => {
-    const { plugins } = await api('/admin/plugin-catalog').catch(e => {
-      throw e.status === 501 ? new Error('No catalog is set in the server’s settings') : e;
-    });
-    found.replaceChildren(list(plugins.map(p => row(`${p.name} ${p.version}`, `${p.kind}. ${p.description}`,
-      danger('Install', `Install ${p.name}? It is a program that will run on your server once you approve it.`, async () => {
-        await api('/admin/plugin-catalog/' + p.slug, {});
-        toast('Installed; approve it above');
-        await render();
-      }))), 'The catalog is empty'));
-  })), found];
-}
-
-pages.More = async () => {
-  const [releases, addons, deliveries, audit] = await Promise.all([rpc('admin_releases'),
-    api('/admin/plugins').catch(e => { if (e.status === 501) return null; throw e; }), rpc('admin_deliveries'), rpc('admin_audit')]);
-  const title = input('Title'), series = input('Series'), author = input('Author'), date = input('Release date', '', 'date');
-  const format = select('Format', [['audiobook', 'Audiobook'], ['ebook', 'Ebook'], ['print', 'Print'], ['comic', 'Comic']], 'audiobook');
-  const add = button('Add release', after(() => rpc('admin_save_release', { p_title: title.value.trim(), p_format: format.value,
-    p_date: date.value || null, p_series: series.value, p_author: author.value })));
-
-  const kind = select('Kind of name', [['people', 'Authors and narrators'], ['series', 'Series'], ['tags', 'Tags']], 'people');
-  const match = input('Filter'), found = el('div');
-  const showNames = async () => {
-    const all = (await rpc('admin_names', { p_kind: kind.value })).filter(n => n.name.toLowerCase().includes(match.value.trim().toLowerCase()));
-    found.replaceChildren(list(all.slice(0, 40).map(n => row(n.name, n.books + ' books', button('Rename', async () => {
-      const to = prompt('New name. Using another’s name merges the two.', n.name);
-      if (!to) return;
-      await rpc('admin_rename', { p_kind: kind.value, p_id: n.id, p_name: to });
-      await showNames();
-    }))), 'Nothing matches'));
-  };
-
-  return [h1('More'),
-    h2('Tidy names'), tools(kind, match, button('Show', showNames)), found,
-    h2('Release dates'), tools(title, format, date, series, author, add),
-    list(releases.map(r => row(r.title, [r.format, r.release_date || 'no date yet', r.series, r.author].filter(Boolean).join(', '),
-      r.source === 'manual' ? button('Remove', after(() => rpc('admin_delete_release', { p_release: r.id }))) : null)), 'No releases yet'),
-    h2('Plugins'), addons ? list(addons.plugins.map(p => row(p.name,
-      `${p.kind}. ${p.approved ? 'Approved' : 'Not running until you approve it'}. It can use the network; fingerprint ${p.code_sha256.slice(0, 12)}`,
-      p.approved && p.kind === 'import' ? button('Run', async () => { await api(`/admin/plugins/${p.slug}/run`, {}); toast('Queued'); }) : null,
-      // approval is for exactly the files listed, so a changed plugin asks again
-      button(p.approved ? 'Withdraw' : 'Approve', after(() => api('/admin/plugins/' + p.slug, { approved: !p.approved, code_sha256: p.code_sha256 }, 'PUT'))))),
-      'No plugins in the server’s plugin folder') : note('No plugin folder is set up.'),
-    catalogSection(),
-    h2('Kindle sends not delivered'), list(deliveries.kindle.map(k => row(k.title, `${k.member}, ${k.status}${k.error ? ': ' + k.error : ''}, ${when(k.created_at)}`)), 'None'),
+      `Since ${when(s.started_at)}, ${size(s.bytes)} sent, about ${rate(s)}`)), 'Nobody is streaming'),
+    tools(button('Refresh', render)),
     h2('KOReader logins'), list(deliveries.koreader.map(k => row(k.username, `${k.member}, ${k.device}${k.revoked_at ? ', revoked' : ''}`,
       k.revoked_at ? null : danger('Revoke', `Revoke ${k.username}?`, after(() => rpc('admin_revoke_koreader', { p_username: k.username }))))), 'None'),
+    h2('Kindle sends not delivered'), list(deliveries.kindle.map(k => row(k.title, `${k.member}, ${k.status}${k.error ? ': ' + k.error : ''}, ${when(k.created_at)}`)), 'None'),
+    h2('Recent warnings and errors'), list(logs.lines.slice(0, 50).map(l => tagged(/error/i.test(l.level) ? 'bad' : 'warn', /error/i.test(l.level) ? 'Error' : 'Warning',
+      row(l.message, when(l.at)))), 'None since the server started'),
     h2('What admins did'), list(audit.map(a => row(`${a.action}${a.subject ? ': ' + a.subject : ''}`, `${a.actor || 'someone'}, ${when(a.at)}`)), 'Nothing yet')];
 };

@@ -15,13 +15,23 @@ pages.Sharing = async () => {
   const who = x => (x.person_id ? person(x.person_id) : group(x.group_id));
   const everyone = () => [...others.map(m => ['p:' + m.id, m.display_name]), ...groups.map(g => ['g:' + g.id, 'Group: ' + g.name])];
   const target = value => (value.startsWith('p:') ? { person_id: value.slice(2) } : { group_id: value.slice(2) });
-  const then = async run => { await run(); await render(); };
+  const then = async run => {
+    try { await run(); } catch (err) {
+      // the database's own refusal: sharing is only with people whose profile you can see
+      throw err.code === '42501' ? new Error('You can only choose people whose profile you can see. Add them as a friend in the app first.') : err;
+    }
+    await render();
+  };
+  const pick = (control, run) => {
+    control.onchange = () => control.value && then(run).catch(err => { control.value = ''; failed(err); });
+    return control;
+  };
 
   const groupName = input('New group name');
   const groupRows = groups.map(g => {
     const add = select('Add to ' + g.name, [['', 'Add someone…'], ...others.filter(m => !g.access_group_members.some(x => x.member_id === m.id)).map(m => [m.id, m.display_name])]);
-    add.onchange = () => add.value && then(() => rest('access_group_members', { group_id: g.id, member_id: add.value })).catch(e => toast(e.message));
-    return row(g.name, '', g.access_group_members.map(x => button(person(x.member_id) + ' ✕',
+    pick(add, () => rest('access_group_members', { group_id: g.id, member_id: add.value }));
+    return row(g.name, '', g.access_group_members.map(x => chip(person(x.member_id),
       () => then(() => rest(`access_group_members?group_id=eq.${g.id}&member_id=eq.${x.member_id}`, null, 'DELETE')))), add,
       danger('Delete', `Delete the group ${g.name}?`, () => then(() => rest('access_groups?id=eq.' + g.id, null, 'DELETE'))));
   });
@@ -29,9 +39,9 @@ pages.Sharing = async () => {
   const collectionName = input('New collection name');
   const collections = libraries.map(l => {
     const share = select('Share ' + l.name, [['', 'Share with…'], ...everyone()]);
-    share.onchange = () => share.value && then(() => rest('library_access', { library_id: l.id, ...target(share.value) })).catch(e => toast(e.message));
-    return row(l.name, l.all_books ? 'All your books' : `${l.library_books.length} books`,
-      l.library_access.map(a => button(who(a) + ' ✕', () => then(() => rest('library_access?id=eq.' + a.id, null, 'DELETE')))), share,
+    pick(share, () => rest('library_access', { library_id: l.id, ...target(share.value) }));
+    return row(l.name, l.all_books ? 'All your books' : count(l.library_books.length, 'book'),
+      l.library_access.map(a => chip(who(a), () => then(() => rest('library_access?id=eq.' + a.id, null, 'DELETE')))), share,
       l.all_books ? null : button('Books', () => collectionBooks(l, mine)),
       l.all_books ? null : danger('Delete', `Delete the collection ${l.name}? The books stay.`, () => then(() => rest('libraries?id=eq.' + l.id, null, 'DELETE'))));
   });
@@ -51,7 +61,7 @@ pages.Sharing = async () => {
     tools(collectionName, button('Add collection', () => then(() => rest('libraries', { owner_id: mine, name: collectionName.value.trim() })))),
     h2('Blocked titles'), list(rules.map(r => row(r.books.title, 'Hidden from ' + who(r),
       button('Unblock', () => then(() => rest('book_rules?id=eq.' + r.id, null, 'DELETE'))))), 'Nothing is blocked'),
-    tools(search, field('Hide it from', blocked), look), found];
+    tools(field('Title', search), field('Hide it from', blocked), look), found];
 };
 
 async function collectionBooks(l, mine) {
@@ -63,7 +73,7 @@ async function collectionBooks(l, mine) {
     found.replaceChildren(list(books.filter(b => !inside.some(x => x.book_id === b.id)).map(b => row(b.title, '',
       button('Add', async () => { await rest('library_books', { library_id: l.id, book_id: b.id }); await again(); }))), 'No other books of yours match'));
   });
-  show(tools(button('Back', () => render())), h1(l.name), list(inside.map(x => row(x.books ? x.books.title : 'A book', '',
+  show('collection ' + l.id, back('Back to sharing', () => render()), h1(l.name), list(inside.map(x => row(x.books ? x.books.title : 'A book', '',
     button('Remove', async () => { await rest(`library_books?library_id=eq.${l.id}&book_id=eq.${x.book_id}`, null, 'DELETE'); await again(); }))), 'No books in it'),
     tools(search, look), found);
 }

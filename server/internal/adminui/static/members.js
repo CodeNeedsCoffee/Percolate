@@ -1,34 +1,61 @@
 'use strict';
+// limits are set in units of 1024, so members' storage is shown in them too
+const GB = 1073741824;
+const stored = n => +(n / GB).toFixed(1) + ' GB';
 pages.Members = async () => {
   const [members, invites] = await Promise.all([rpc('admin_members'), rpc('admin_invites')]);
-  const rows = members.map(m => row(m.display_name,
-    ['@' + m.username, m.admin && 'admin', m.child && 'child of ' + m.guardian, m.disabled && 'disabled',
-      `${size(m.storage_used)} of ${m.storage_limit == null ? 'no limit' : size(m.storage_limit)}`, 'last seen ' + when(m.last_seen)].filter(Boolean).join(', '),
-    button('Manage', () => member(m.id))));
+  const head = ['Member', 'Upload', 'Share', 'Invites', 'Storage used', 'Last seen'];
+  const table = el('table', {}, el('thead', {}, el('tr', {}, head.map(t => el('th', { scope: 'col', textContent: t })))), el('tbody', {}, members.map(m => {
+    const { upload, share, invites: limit } = permissions(m);
+    const role = m.admin ? 'admin' : m.child ? 'child' : '';
+    return el('tr', {}, el('td', {}, button(m.display_name, () => member(m.id), 'name'), el('small', { textContent: [role, m.disabled && 'disabled'].filter(Boolean).join(', ') })),
+      el('td', {}, upload), el('td', {}, share), el('td', {}, m.admin ? 'No limit' : limit),
+      el('td', { textContent: `${stored(m.storage_used)}${m.storage_limit == null ? '' : ' of ' + stored(m.storage_limit)}` }), el('td', { textContent: when(m.last_seen) }));
+  })));
 
-  const link = el('p', { className: 'code' });
+  const made = el('div');
   const invite = button('Create invite', async () => {
     const { code } = await api('/admin/invites', {});
-    link.textContent = `${location.origin}/admin/join.html#${code}\nCode: ${code}`;
-    link.style.whiteSpace = 'pre-line';
-    toast('Copy it now; it isn’t shown again');
+    const link = el('p', { className: 'code', textContent: `${location.origin}${location.pathname.replace(/\/admin\/.*$/, '')}/invite#${code}` });
+    made.replaceChildren(list([row('New invite', [link, 'Copy it now; it isn’t shown again. It works once, for 7 days.'], button('Copy link', async () => {
+      try { await navigator.clipboard.writeText(link.textContent); toast('Link copied'); } catch { // not allowed over plain http
+        getSelection().selectAllChildren(link);
+        toast('The link is selected; copy it from here');
+      }
+    }))]));
   }, 'main');
-  const pending = invites.map(i => row('Invite from ' + i.created_by, 'Expires ' + when(i.expires_at),
+  const pending = invites.map(i => row('Invite from ' + i.created_by, `Unused, expires ${when(i.expires_at)}`,
     danger('Cancel', 'Cancel this invite?', async () => { await rpc('cancel_invite', { p_id: i.id }); await render(); })));
 
   const name = input('Name'), username = input('Username');
   const guardian = select('Guardian', members.filter(m => !m.child && !m.disabled).map(m => [m.id, m.display_name]), me().sub);
-  const age = input('Oldest rating they may see', 10, 'number');
+  const age = amount('Highest age rating they may see', 10, 0, 18);
   const child = button('Add child', async () => {
     await api('/admin/children', { username: username.value.trim(), display_name: name.value.trim(), guardian_id: guardian.value, max_age: Number(age.value) });
     toast('Added. Their guardian pairs the child’s device in the app.');
     await render();
   });
 
-  return [h1('Members'), list(rows),
-    h2('Invites'), tools(invite), link, list(pending, 'No invites waiting'),
-    h2('Add a child account'), tools(name, username, field('Guardian', guardian), field('Highest age rating', age), child)];
+  return [h1('Members'), note('Nobody can upload, share or invite until you turn it on, here or for new members in Settings. Changes are saved as you make them.'),
+    h2('Permissions'), el('div', { className: 'list scroll' }, table),
+    h2('Invites'), list(pending, 'No invites waiting'), tools(invite), made,
+    h2('Add a child account'), note('Children have no email. Their guardian pairs the child’s device in the app.'),
+    tools(field('Name', name), field('Username', username), field('Guardian', guardian), field('Highest age rating', age), child)];
 };
+
+// the switches for one member, each saved when it changes
+function permissions(m) {
+  const c = {
+    upload: box(m.display_name + ' may upload', m.admin || m.can_upload, m.admin), share: box(m.display_name + ' may share', m.admin || m.can_share, m.admin),
+    invites: amount('Invites ' + m.display_name + ' may send', m.invite_limit), sees: box(m.display_name + ' sees my books', m.sees_my_books),
+  };
+  const put = extra => api('/admin/members/' + m.id, { can_upload: c.upload.checked, can_share: c.share.checked, invite_limit: Number(c.invites.value) || 0, ...extra }, 'PUT');
+  live(c.upload, () => put());
+  live(c.share, () => put());
+  live(c.invites, () => put());
+  live(c.sees, on => put({ sees_my_books: on }));
+  return c;
+}
 
 // one member, with everything that can be done to them
 async function member(id) {
@@ -38,20 +65,15 @@ async function member(id) {
   const mine = id === me().sub;
   const act = async (run, done) => { await run(); toast(done); await again(); };
 
-  const upload = check('Upload', m.can_upload), share = check('Share', m.can_share), sees = check('Sees my books', m.sees_my_books);
-  const invites = input('Invites they may send', m.invite_limit, 'number');
-  const gb = input('Storage limit in GB, empty for the default', m.storage_limit == null ? '' : +(m.storage_limit / 1073741824).toFixed(1), 'number');
-  gb.placeholder = 'default';
-  const shown = gb.value;
-  const save = button('Save', () => act(async () => {
-    if (!m.admin) await api('/admin/members/' + id, { can_upload: upload.box.checked, can_share: share.box.checked, invite_limit: Number(invites.value) || 0, sees_my_books: sees.box.checked }, 'PUT');
-    if (gb.value !== shown) await rpc('admin_set_storage', { p_user: id, p_bytes: gb.value === '' ? null : Math.round(Number(gb.value) * 1073741824) });
-  }, 'Saved'), 'main');
+  const p = permissions(m);
+  const gb = el('input', { type: 'number', min: 0, step: 'any', placeholder: 'default', ariaLabel: 'Storage limit in GB, empty for the default',
+    value: m.storage_limit == null ? '' : +(m.storage_limit / GB).toFixed(1) });
+  live(gb, v => rpc('admin_set_storage', { p_user: id, p_bytes: v === '' ? null : Math.round(Number(v) * GB) }));
 
   const devices = m.devices.map(d => row(d.name, `${d.platform}, last seen ${when(d.last_seen)}`,
     danger('Remove', `Remove ${d.name}?`, () => act(() => rpc('admin_remove_device', { p_device: d.id }), 'Removed'))));
 
-  const search = input('Book title'), found = el('div'), answer = el('p');
+  const search = input('Book title'), found = el('div'), answer = el('p', { role: 'status' });
   const why = button('Look', async () => {
     const books = await rpc('admin_books', { p_query: search.value.trim() });
     found.replaceChildren(list(books.slice(0, 8).map(b => row(b.title, b.owner || 'shared catalog', button('Why?', async () => {
@@ -88,11 +110,13 @@ async function member(id) {
     }
   }
 
-  show(tools(button('Back', () => go('Members'))), h1(m.display_name),
-    note(`@${m.username}${m.email && !m.child ? ', ' + m.email : ''}${m.second_factor ? ', two-factor on' : ''}`),
+  show('member ' + id, back('Back to members', () => go('Members')), h1(m.display_name),
+    note(['@' + m.username, m.email && !m.child && m.email, m.admin && 'admin', m.disabled && 'disabled', m.second_factor && 'two-factor on', 'last seen ' + when(m.last_seen)].filter(Boolean).join(', ')),
     m.child ? note(`Child of ${m.guardian}. Sees up to age ${m.max_age}, spice ${m.max_spice}; social features ${m.social_open ? 'open' : 'closed'}. The guardian changes these in the app.`) : null,
-    m.admin ? note('Admins can always upload and share.') : tools(upload.label, share.label, sees.label, field('Invites', invites)),
-    field('Storage limit (GB)', gb), tools(save),
+    h2('Permissions'), list([
+      m.admin ? row('Upload, share and invite', 'Admins always can') : [row('Upload', 'Add books of their own', p.upload), row('Share', 'Let others see their books', p.share), row('Invites', 'How many people they may invite', p.invites),
+        row('Sees my books', 'All the books you own', p.sees)],
+      row('Storage limit, in GB', `${stored(m.storage_used)} used. Leave empty for the server’s default`, gb)].flat()),
     h2('Account'), list(actions), h2('Devices'), list(devices, 'No devices yet'),
     h2('Why can’t they see a book?'), tools(search, why), answer, found);
 }
