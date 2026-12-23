@@ -14,17 +14,19 @@ pages.Members = async () => {
   })));
 
   const made = el('div');
+  const who = input('Who it’s for (optional)');
+  who.maxLength = 100;
   const invite = button('Create invite', async () => {
-    const { code } = await api('/admin/invites', {});
+    const { code } = await api('/admin/invites', { note: who.value.trim() });
     const link = el('p', { className: 'code', textContent: `${location.origin}${location.pathname.replace(/\/admin\/.*$/, '')}/invite#${code}` });
-    made.replaceChildren(list([row('New invite', [link, 'Copy it now; it isn’t shown again. It works once, for 7 days.'], button('Copy link', async () => {
+    made.replaceChildren(list([row(who.value.trim() ? 'New invite for ' + who.value.trim() : 'New invite', [link, 'Copy it now; it isn’t shown again. It works once, for 7 days.'], button('Copy link', async () => {
       try { await navigator.clipboard.writeText(link.textContent); toast('Link copied'); } catch { // not allowed over plain http
         getSelection().selectAllChildren(link);
         toast('The link is selected; copy it from here');
       }
     }))]));
   }, 'main');
-  const pending = invites.map(i => row('Invite from ' + i.created_by, `Unused, expires ${when(i.expires_at)}`,
+  const pending = invites.map(i => row(i.note ? 'Invite for ' + i.note : 'Invite from ' + i.created_by, `${i.note ? 'From ' + i.created_by + '. ' : ''}Unused, expires ${when(i.expires_at)}`,
     danger('Cancel', 'Cancel this invite?', async () => { await rpc('cancel_invite', { p_id: i.id }); toast('Cancelled'); await render(); }, 'Its link stops working.', 'Cancel invite')));
 
   const name = needed(input('Name')), username = needed(input('Username'));
@@ -45,7 +47,7 @@ pages.Members = async () => {
 
   return [h1('Members'), note('Nobody can upload, share or invite until you turn it on, here or for new members in Settings. Changes are saved as you make them.'),
     h2('Permissions'), el('div', { className: 'list scroll' }, table),
-    h2('Invites'), list(pending, 'No invites waiting'), tools(invite), made,
+    h2('Invites'), list(pending, 'No invites waiting'), tools(field('Who it’s for (optional)', who), invite), made,
     h2('Add a child account'), note('Children have no email. Their guardian pairs the child’s device in the app.'),
     tools(field('Name', name), field('Username', username), field('Guardian', guardian), field('Highest age rating', age), child)];
 };

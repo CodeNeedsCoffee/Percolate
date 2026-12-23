@@ -5,7 +5,10 @@ async function start() {
   try { server = await call('/api/v1/server', {}, null); } catch (err) {
     return show('error', brand(), h1('Couldn’t load'), note(err.message), button('Try again', start, 'main'));
   }
-  if (token) await render();
-  else askEmail();
+  if (token) {
+    page = fromAddress();
+    renewLater();
+    await render();
+  } else askEmail();
 }
 start();

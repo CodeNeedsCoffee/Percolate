@@ -128,3 +128,10 @@ main:not(.door)>.btn{margin-top:.5rem}
 }
 @media (pointer:coarse){button.btn,a.btn,input,select,nav button{min-height:2.75rem}input[type=checkbox],input[type=radio]{width:1.4rem;height:1.4rem;min-height:0}label{min-height:2.75rem}.row>label:first-child{min-width:2.75rem}button.btn.name{min-width:2.75rem}}
 @media (prefers-reduced-motion:reduce){main,dialog{transition:none}}
+
+.cover{width:2.5rem;height:2.5rem;object-fit:contain;border-radius:.25rem;background:var(--line);flex:none}
+img.cover:not([src]){visibility:hidden}
+.cover.big{width:9rem;height:9rem;display:block}
+details{margin:.625rem 0}
+summary{cursor:pointer;font-weight:600;color:var(--leaf);padding:.375rem 0;margin-bottom:.375rem}
+.bulk{position:sticky;bottom:0;background:var(--panel);border:1px solid var(--edge);border-radius:.75rem;padding:.625rem 1rem 0;margin-top:.75rem;z-index:1}

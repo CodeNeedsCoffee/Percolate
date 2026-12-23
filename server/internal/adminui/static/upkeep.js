@@ -12,6 +12,13 @@ function jobResult(j) {
   return '';
 }
 
+let jobsTimer;
+function watchJobs() {
+  if (page !== 'Jobs' || shown !== 'Jobs' || !token) return;
+  if (document.hidden || $('ask').open) jobsTimer = setTimeout(watchJobs, 4000);
+  else render(true);
+}
+
 pages.Jobs = async () => {
   const [o, settings] = await Promise.all([overview(), rpc('admin_settings')]);
   const cancelled = j => j.status === 'failed' && j.error === 'cancelled';
@@ -20,18 +27,22 @@ pages.Jobs = async () => {
   const waiting = o.jobs.filter(j => j.status === 'queued' || j.status === 'running');
   const finished = o.jobs.filter(j => !failures.includes(j) && !waiting.includes(j));
   const lost = missingIn(newestScan(o)) ? [...new Set([newestScan(o).detail.missing].flat())] : [];
-  const found = lost.length ? await rest(`books?id=in.(${lost.slice(0, 50).join()})&select=id,title`) : [];
+  const found = lost.length ? await rpc('admin_books_by_id', { p_ids: lost.slice(0, 50) }) : [];
+  // keep looking while something is waiting or running
+  clearTimeout(jobsTimer);
+  if (waiting.length) jobsTimer = setTimeout(watchJobs, 4000);
   return [h1('Jobs'), note('Scans, conversions, backups and imports.'),
     h2('Failed'), list(failures.map(j => tagged('bad', 'Failed', row(jobName(j), [capital(j.error || 'no reason given'), 'Started ' + when(j.created_at)],
       button('Retry', after(() => rpc('admin_job', { p_job: j.id, p_action: 'retry' })))))), 'Nothing failed this week'),
     lost.length ? [h2('Books with missing files'), note('The last scan couldn’t find their files. Put them back, or delete the book.'),
-      list([...found.map(b => row(b.title)), lost.length > found.length ? row(count(lost.length - found.length, 'other book'), 'Deleted since, or private to its owner') : null].filter(Boolean))] : null,
+      list([...found.map(b => row(b.title, [b.owner || 'shared catalog', b.folders.length ? 'Folder: ' + b.folders.join(', ') : '', b.deleted_at ? 'Deleted' : ''],
+        button('Edit', () => editBook(b)))), lost.length > found.length ? row(count(lost.length - found.length, 'other book'), lost.length > 50 ? 'Not listed here' : 'Removed since the scan') : null].filter(Boolean))] : null,
     h2('Waiting'), list(waiting.map(j => (j.status === 'running'
       ? tagged('ok', 'Running', row(jobName(j), 'Started ' + when(j.created_at)))
       : tagged('warn', 'Queued', row(jobName(j), 'Added ' + when(j.created_at), button('Cancel', after(() => rpc('admin_job', { p_job: j.id, p_action: 'cancel' }))))))), 'Nothing is waiting'),
     h2('Start now'), list([
       row('Scan folders', 'Finds files that moved or went missing', button('Scan now', after(() => queue('scan')))),
-      row('Convert comics', `CBR files phones can’t open. Also runs nightly after ${settings.nightly_hour}:00 UTC`, button('Convert now', after(() => queue('convert')))),
+      row('Convert comics', `CBR files phones can’t open. Also runs nightly after ${nightly(settings.nightly_hour)}`, button('Convert now', after(() => queue('convert')))),
     ]),
     h2('Finished'), list(finished.map(j => tagged(cancelled(j) ? 'soft' : j.status === 'failed' ? 'bad' : 'ok', cancelled(j) ? 'Cancelled' : j.status === 'failed' ? 'Failed' : 'Done',
       row(jobName(j), [jobResult(j) || (cancelled(j) || !j.error ? '' : capital(j.error)), when(j.created_at)].filter(Boolean).join(', ')))), 'No jobs yet')];
@@ -81,6 +92,11 @@ pages.Reports = async () => {
       r.subject_type === 'profile' ? button('Open members', () => go('Members'))
         : !r.content || r.subject_type === 'problem' ? null : danger('Remove it', `Remove this ${(kinds[r.subject_type] || 'item').toLowerCase()}?`, async () => { await rpc('admin_close_report', { p_report: r.id, p_remove: true }); toast('Removed'); await render(); },
           r.subject_type === 'book' ? 'It can be restored for 30 days.' : r.subject_type === 'plugin' ? 'It stops running until you approve it again.' : 'This can’t be undone.'),
+      r.content && (r.subject_type === 'book' || r.subject_type === 'problem') ? button('Edit book', async () => {
+        const [b] = await rpc('admin_books_by_id', { p_ids: [r.subject_id] });
+        if (b) await editBook(b);
+        else toast('That book is gone.', 8);
+      }) : null,
       button('Dismiss', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: false }))))), 'No open reports'),
     h2('Rating suggestions for catalog books'), list(suggestions.map(s => row(s.books.title, s.warning ? 'Warning: ' + s.warning : 'Spice level ' + s.spice,
       button('Approve', after(() => rpc('decide_suggestion', { p_id: s.id, p_approve: true }))),
@@ -111,8 +127,8 @@ pages.Backups = async () => {
   }, 'main') : null);
   return [h1('Backups'), note(last ? `The last one was made ${when(last.at)}.` : 'None has been made yet.'),
     h2('Schedule'), list([
-      tagged('ok', 'On', row('Database', `Every night after ${settings.nightly_hour}:00 UTC, newest 30 kept`, button('Back up now', after(() => queue('backup'))))),
-      tagged('ok', 'On', row('New or changed books', 'Once a week, along with that night’s backup')),
+      tagged('ok', 'On', row('Database', `Every night after ${nightly(settings.nightly_hour)}, newest 30 kept`, button('Back up now', after(() => queue('backup'))))),
+      tagged('ok', 'On', row('New or changed books', 'Every night, along with that night’s backup')),
       tagged('ok', 'On', row('Encryption', 'Everything is encrypted before it’s written')),
       row('Copies elsewhere', senders.length ? 'Sent by ' + names3(senders) : 'No backup plugin is approved. Until one is, copy the backup folder off this machine yourself.', button('Plugins', () => go('Settings'))),
     ]),

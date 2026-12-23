@@ -390,10 +390,10 @@ func (s *Store) ShareAll(ctx context.Context, owner, member string, on bool) err
 	return translate(err)
 }
 
-// CreateInvite returns a new single-use code.
-func (s *Store) CreateInvite(ctx context.Context, u auth.User) (code string, err error) {
+// CreateNotedInvite is CreateInvite for an admin, who may write who the invite is for.
+func (s *Store) CreateNotedInvite(ctx context.Context, u auth.User, note string) (code string, err error) {
 	err = s.asUser(ctx, u, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `select public.create_invite()`).Scan(&code)
+		return tx.QueryRow(ctx, `select public.admin_create_invite($1)`, note).Scan(&code)
 	})
 	return code, err
 }
@@ -474,4 +474,35 @@ func (s *Store) Settings(ctx context.Context) (maxStreams int, name string, err 
 		coalesce((select (value #>> '{}')::int from public.server_settings where key = 'max_streams'), 0),
 		coalesce((select value #>> '{}' from public.server_settings where key = 'server_name'), '')`).Scan(&maxStreams, &name)
 	return maxStreams, name, translate(err)
+}
+
+// Cover is where a book's cover is kept. It asks as the server: only admin routes may use it.
+func (s *Store) Cover(ctx context.Context, book string) (key, mime string, err error) {
+	err = s.pool.QueryRow(ctx, `select storage_key, mime_type from public.media_files
+		where book_id = $1 and kind = 'cover' order by ordinal limit 1`, book).Scan(&key, &mime)
+	return key, mime, translate(err)
+}
+
+// SetCover makes the file at key the book's only cover. The old picture is deleted later by
+// the same clean-up that handles any removed file.
+func (s *Store) SetCover(ctx context.Context, u auth.User, book, key, mime string, size int) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := tx.QueryRow(ctx, `select id::text from public.books where id = $1 for update`, book).Scan(new(string)); err != nil {
+		return translate(err)
+	}
+	if _, err := tx.Exec(ctx, `delete from public.media_files where book_id = $1 and kind = 'cover'`, book); err != nil {
+		return translate(err)
+	}
+	if _, err := tx.Exec(ctx, `insert into public.media_files (book_id, kind, storage_key, mime_type, size_bytes)
+		values ($1, 'cover', $2, $3, $4)`, book, key, mime, size); err != nil {
+		return translate(err)
+	}
+	if _, err := tx.Exec(ctx, `insert into private.audit_log (actor, action, subject) values ($1, 'book.cover', $2)`, u.ID, book); err != nil {
+		return translate(err)
+	}
+	return translate(tx.Commit(ctx))
 }

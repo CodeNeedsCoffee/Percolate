@@ -131,3 +131,16 @@ select pg_temp.check(hook_before_user_created('{"user":{"app_metadata":{"provide
 set role authenticated;
 select pg_temp.denied($q$ select hook_before_user_created('{}') $q$, 'members cannot call the hook');
 reset role;
+
+-- ---------- the admin page (046) ----------
+set role authenticated;
+select pg_temp.login('d');
+select pg_temp.denied($q$ select admin_books_by_id(array[pg_temp.book(1)]) $q$, 'only an admin looks a book up');
+select pg_temp.denied($q$ select private.admin_book(pg_temp.book(1)) $q$, 'not even by the helper');
+select pg_temp.denied($q$ select admin_create_invite('x') $q$, 'or notes an invite');
+select pg_temp.login('a');
+select pg_temp.check(admin_books_by_id(array[pg_temp.book(2)]) -> 0 -> 'folders' = '["l"]'::jsonb, 'with where its files are');
+select pg_temp.check(admin_books('Secret') -> 0 ->> 'title' = 'Secret adult book', 'searching still works');
+select length(admin_create_invite('For Sam')) \gset
+select pg_temp.check(admin_invites() -> 0 ->> 'note' = 'For Sam', 'an invite keeps its note');
+reset role;

@@ -289,7 +289,17 @@ func (a *api) setMember(w http.ResponseWriter, r *http.Request, u auth.User) {
 }
 
 func (a *api) createInvite(w http.ResponseWriter, r *http.Request, u auth.User) {
-	code, err := a.store.CreateInvite(r.Context(), u)
+	var in struct {
+		Note string `json:"note"` // who it is for, to tell invites apart
+	}
+	if r.ContentLength != 0 && !readJSON(w, r, &in) {
+		return
+	}
+	if len([]rune(in.Note)) > 100 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "keep the note to 100 characters"})
+		return
+	}
+	code, err := a.store.CreateNotedInvite(r.Context(), u, in.Note)
 	if err != nil {
 		writeError(w, err)
 		return

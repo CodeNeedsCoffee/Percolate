@@ -12,8 +12,11 @@ pages.Books = async () => {
   const find = () => { bookQuery = search.value.trim(); bookFilter = filter.value; bookPage = 0; picked.clear(); render(); };
   filter.onchange = find;
 
-  const chosen = el('p', { className: 'soft', role: 'status' });
-  const selected = () => { chosen.textContent = picked.size ? count(picked.size, 'book') + ' selected.' : 'Tick books in the list above first.'; };
+  const chosen = el('b', { role: 'status' }), bulkBar = el('div', { className: 'bulk' });
+  const selected = () => {
+    bulkBar.hidden = !picked.size;
+    chosen.textContent = count(picked.size, 'book') + ' selected';
+  };
   selected();
   const rows = books.map(b => {
     const tick = check('', picked.has(b.id));
@@ -22,7 +25,7 @@ pages.Books = async () => {
     const extra = bookFilter === 'offered'
       ? button('Accept', async () => { await rpc('accept_offered_book', { p_book: b.id }); toast('It’s yours now'); await render(); })
       : null;
-    return el('div', { className: 'row' }, tick.label,
+    return el('div', { className: 'row' }, tick.label, cover(b),
       el('div', { className: 'text' }, el('b', { textContent: b.title }), el('small', { textContent:
         [b.authors.join(', '), b.series && `${b.series} ${b.sequence ?? ''}`.trim(), b.min_age == null ? 'not rated' : b.min_age + '+', b.owner || 'shared catalog'].filter(Boolean).join(', ') })),
       extra, button('Edit', () => editBook(b)));
@@ -34,7 +37,7 @@ pages.Books = async () => {
     if (age.value !== '') patch.min_age = Number(age.value);
     if (tags.value.trim()) patch.tags = names(tags.value);
     if (series.value.trim()) patch.series = series.value.trim();
-    if (!picked.size || !Object.keys(patch).length) return toast('Tick some books and fill in something to change.', 8);
+    if (!picked.size || !Object.keys(patch).length) return toast('Fill in something to change.', 8);
     if (!valid(age) || !await ask(`Change ${count(picked.size, 'book')}?`, patch.tags ? 'The tags replace the ones they have.' : '', 'Change')) return;
     await rpc('admin_edit_books', { p_books: [...picked], p_patch: patch });
     picked.clear();
@@ -42,11 +45,15 @@ pages.Books = async () => {
     await render();
   });
 
-  return [h1('Books'), note('Every member’s books, by title, rating and owner.'), tools(field('Title, author or series', search), field('Show', filter), button('Search', find)), list(rows, 'No books match'),
+  bulkBar.append(chosen, tools(field('Age rating', age), field('Tags, separated by commas', tags), field('Series', series), bulk,
+    button('Clear', () => { picked.clear(); render(); })));
+
+  return [h1('Books'), note('Every member’s books, by title, rating and owner.'),
+    el('details', {}, el('summary', { textContent: 'Upload a book' }), uploader()),
+    tools(field('Title, author or series', search), field('Show', filter), button('Search', find)), list(rows, 'No books match'),
     tools(bookPage > 0 ? button('Previous', () => { bookPage--; render(); }) : null,
       books.length === 50 ? button('Next', () => { bookPage++; render(); }) : null),
-    h2('Change several at once'), chosen, tools(field('Age rating', age), field('Tags, separated by commas', tags), field('Series', series), bulk),
-    h2('Upload a book'), uploader(), tidyNames(), releaseDates(releases)];
+    bulkBar, tidyNames(), releaseDates(releases)];
 };
 
 async function editBook(b) {
@@ -69,8 +76,11 @@ async function editBook(b) {
       spice: number(f.spice.value), audience: f.audience.value, warnings: boxes.filter(x => x.box.checked).map(x => x.slug),
     };
     await rpc('admin_edit_books', { p_books: [b.id], p_patch: patch });
+    saved = typed();
     toast('Saved');
   }, 'main');
+  const typed = () => JSON.stringify([Object.values(f).map(c => c.value), boxes.map(x => x.box.checked)]);
+  let saved = typed();
 
   const stamp = ms => new Date(ms).toISOString().slice(11, 19);
   const marks = el('textarea', { value: chapters.map(c => `${stamp(c.start_ms)} ${c.title}`).join('\n'), ariaLabel: 'Chapters' });
@@ -81,7 +91,25 @@ async function editBook(b) {
       return { start_ms: ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000, title: m[4] };
     });
     await rpc('admin_set_chapters', { p_book: b.id, p_chapters: parsed });
+    savedMarks = marks.value;
     toast('Saved');
+  });
+
+  let savedMarks = marks.value;
+
+  const picture = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', ariaLabel: 'New cover' });
+  const art = el('div', { className: 'art' }, b.cover ? cover(b, 'cover big') : note('No cover.'));
+  const replace = button('Replace cover', async () => {
+    const file = picture.files[0];
+    if (!file) return toast('Choose a picture first.', 8);
+    await fresh();
+    const res = await reach(`/api/v1/admin/books/${b.id}/cover`, { method: 'PUT', headers: { Authorization: 'Bearer ' + token }, body: file });
+    if (!res.ok) throw Object.assign(new Error(explain(res.status, await res.json().catch(() => null))), { status: res.status });
+    clearCovers(b.id);
+    b.cover = true;
+    art.replaceChildren(cover(b, 'cover big'));
+    picture.value = '';
+    toast('Cover replaced');
   });
 
   const other = needed(input('Title of the other edition')), found = el('div');
@@ -94,7 +122,9 @@ async function editBook(b) {
     }))), 'No other books match'));
   });
 
-  show('book ' + b.id, back('Back to books', () => render()), h1(b.title), note('Owned by ' + (b.owner || 'the shared catalog')),
+  show('book ' + b.id, back('Back to ' + page.toLowerCase(), () => render()), h1(b.title), note('Owned by ' + (b.owner || 'the shared catalog')),
+    b.folders.length ? note('Folder: ' + b.folders.join(', ')) : null,
+    art, tools(field('New cover', picture), replace),
     Object.entries(f).map(([k, control]) => field(control.ariaLabel, control)),
     h2('Content warnings'), el('div', { className: 'checks' }, boxes.map(x => x.label)), tools(save),
     h2('Chapters'), note('One per line: hours:minutes:seconds, then the title.'), marks, tools(saveChapters),
@@ -103,6 +133,7 @@ async function editBook(b) {
     h2(b.deleted_at ? 'Deleted' : 'Delete'), tools(b.deleted_at
       ? button('Restore', async () => { await rpc('admin_trash_book', { p_book: b.id, p_restore: true }); toast('Restored'); render(); })
       : danger('Delete book', `Delete “${b.title}”?`, async () => { await rpc('admin_trash_book', { p_book: b.id }); toast('Deleted'); render(); }, 'It can be restored for 30 days, from Books, Deleted.')));
+  unsaved = () => typed() !== saved || marks.value !== savedMarks;
 }
 
 function tidyNames() {
@@ -161,7 +192,8 @@ function uploader() {
         sent += file.size;
         book = book || made;
       }
-      say('Added. Members see it once you share your books with them.', 'ok');
+      say('Added. Members see it once you share your books with them. ', 'ok');
+      status.append(button('Open Sharing', () => go('Sharing')));
       files.value = title.value = '';
       if (!status.isConnected) toast('The upload finished');
     } catch (err) {

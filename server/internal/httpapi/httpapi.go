@@ -105,6 +105,8 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		mux.HandleFunc("POST /api/v1/admin/members/{id}/reset-factor", a.admin(a.resetFactor))
 		mux.HandleFunc("POST /api/v1/admin/members/{id}/sign-in-email", a.admin(a.sendSignIn))
 		mux.HandleFunc("GET /api/v1/admin/streams", a.admin(a.streams))
+		mux.HandleFunc("GET /api/v1/admin/books/{id}/cover", a.admin(a.adminCover))
+		mux.HandleFunc("PUT /api/v1/admin/books/{id}/cover", a.admin(a.setCover))
 		mux.HandleFunc("GET /api/v1/admin/logs", a.admin(a.logs))
 		mux.HandleFunc("GET /api/v1/admin/health", a.admin(a.health))
 		mux.HandleFunc("GET /api/v1/admin/backups", a.admin(a.backups))

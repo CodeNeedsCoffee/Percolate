@@ -36,7 +36,7 @@ pages.Overview = async () => {
       scan ? 'Folders were scanned ' + when(scan.created_at) : 'A scan checks that every file is still there', button('Scan folders', () => queue('scan'))),
     row(`${count(o.books, 'book')}, ${count(o.members, 'member')}`),
   ];
-  return [h1('Overview'), note(`Signed in as ${name(me().sub)}. You’ll be asked to sign in again at ${clock(me().exp * 1000)}.`),
+  return [h1('Overview'), note(`Signed in as ${name(me().sub)}. You stay signed in while this page is open.`),
     h2('Needs your attention'), attention.length ? list(attention) : list([row('Nothing needs you right now', 'New problems show up here.')]),
     h2('Right now'), list(now.filter(Boolean))];
 };

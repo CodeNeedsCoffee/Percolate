@@ -19,7 +19,7 @@ func Handler(connect string) http.Handler {
 	server := http.StripPrefix("/admin/", http.FileServerFS(static))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; connect-src 'self' "+connect+
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' "+connect+
 			"; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		h.Set("Cache-Control", "no-cache")
 		server.ServeHTTP(w, r)

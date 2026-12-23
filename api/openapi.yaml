@@ -74,6 +74,10 @@ paths:
     patch: { summary: Send the next part, responses: { "204": { description: Stored } } }
   # Admins with a second factor only. Lists and edits of members, books, reports and settings are
   # database functions named admin_* (server/migrations/027_admin.sql), not routes here.
+  /admin/books/{id}/cover:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get: { summary: Any book's cover, responses: { "200": { description: Image }, "404": { description: No cover } } }
+    put: { summary: "Replace it: the body is a JPEG, PNG or WebP of 5 MB at most", responses: { "200": { description: Saved }, "400": { description: Not a picture } } }
   /admin/overview:
     get: { summary: "What needs attention, counts and recent jobs", responses: { "200": { description: Done } } }
   /admin/jobs:
@@ -93,7 +97,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/id" }]
     post: { summary: "Email a member their sign-in code", responses: { "200": { description: Done } } }
   /admin/invites:
-    post: { summary: "Make an invite code", responses: { "201": { description: Done } } }
+    post: { summary: "Make an invite code. The optional body {\"note\": who it is for} is shown to admins", responses: { "201": { description: Done } } }
   /admin/streams:
     get: { summary: "Who is streaming and how much, never what", responses: { "200": { description: Done } } }
   /admin/logs:

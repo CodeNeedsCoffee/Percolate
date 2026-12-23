@@ -22,26 +22,29 @@ pages.Sharing = async () => {
     }
     await render();
   };
-  const pick = (control, run) => {
-    control.onchange = () => control.value && then(run).catch(err => { control.value = ''; failed(err); });
-    return control;
-  };
+  // choosing does nothing by itself; the button does it and says what happened
+  const pick = (control, label, run, done) => [control, button(label, async () => {
+    if (!control.value) return toast('Choose a name first.', 8);
+    const chosen = control.selectedOptions[0].textContent.replace('Group: ', 'the group ');
+    await then(run);
+    toast(done(chosen), 6);
+  })];
 
   const groupName = needed(input('New group name'));
   const groupRows = groups.map(g => {
     const add = select('Add to ' + g.name, [['', 'Add someone…'], ...others.filter(m => !g.access_group_members.some(x => x.member_id === m.id)).map(m => [m.id, m.display_name])]);
-    pick(add, () => rest('access_group_members', { group_id: g.id, member_id: add.value }));
+    const adding = pick(add, 'Add', () => rest('access_group_members', { group_id: g.id, member_id: add.value }), who => `${who} is in ${g.name} now.`);
     return row(g.name, '', g.access_group_members.map(x => chip(person(x.member_id),
-      () => then(() => rest(`access_group_members?group_id=eq.${g.id}&member_id=eq.${x.member_id}`, null, 'DELETE')))), add,
+      () => then(() => rest(`access_group_members?group_id=eq.${g.id}&member_id=eq.${x.member_id}`, null, 'DELETE')))), adding,
       danger('Delete', `Delete the group ${g.name}?`, () => then(() => rest('access_groups?id=eq.' + g.id, null, 'DELETE')), 'The people stay members, but lose what was shared with the group.'));
   });
 
   const collectionName = needed(input('New collection name'));
   const collections = libraries.map(l => {
     const share = select('Share ' + l.name, [['', 'Share with…'], ...everyone()]);
-    pick(share, () => rest('library_access', { library_id: l.id, ...target(share.value) }));
+    const sharing = pick(share, 'Share', () => rest('library_access', { library_id: l.id, ...target(share.value) }), who => `${l.name} is now shared with ${who}.`);
     return row(l.name, l.all_books ? 'All your books' : count(l.library_books.length, 'book'),
-      l.library_access.map(a => chip(who(a), () => then(() => rest('library_access?id=eq.' + a.id, null, 'DELETE')))), share,
+      l.library_access.map(a => chip(who(a), () => then(() => rest('library_access?id=eq.' + a.id, null, 'DELETE')))), sharing,
       l.all_books ? null : button('Books', () => collectionBooks(l, mine)),
       l.all_books ? null : danger('Delete', `Delete the collection ${l.name}?`, () => then(() => rest('libraries?id=eq.' + l.id, null, 'DELETE')), 'The books stay, but people who saw them only through it no longer will.'));
   });

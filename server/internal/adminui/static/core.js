@@ -37,7 +37,10 @@ const tools = (...kids) => {
   };
   return t;
 };
-const back = (label, run) => el('div', { className: 'tools back' }, button(label, run));
+const back = (label, run) => el('div', { className: 'tools back' }, button(label, async () => {
+  if (history.state && history.state.sub) return history.back(); // popstate asks and redraws
+  if (await leave()) await run();
+}));
 let toastTimer;
 function toast(text, seconds = 3.5) {
   $('toast').hidden = false;
@@ -45,6 +48,12 @@ function toast(text, seconds = 3.5) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, seconds * 1000);
 }
+// the server works in UTC: say what that is where the reader is
+const nightly = h => {
+  const d = new Date();
+  d.setUTCHours(h, 0, 0, 0);
+  return `${h}:00 UTC (${clock(d)} your time)`;
+};
 const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function when(t) {
   if (!t) return 'never';
@@ -184,6 +193,7 @@ async function reach(url, options) {
   try { return await fetch(url, options); } catch { throw new Error('Couldn’t reach the server. Check your connection, then try again.'); }
 }
 async function call(url, options = {}, auth = token) {
+  if (auth && auth === token) { await fresh(); auth = token; }
   const headers = { 'Content-Type': 'application/json', apikey: server ? server.supabase_anon_key : '', ...options.headers };
   if (auth) headers.Authorization = 'Bearer ' + auth;
   const res = await reach(url, { ...options, headers });
@@ -208,10 +218,36 @@ function show(key, ...nodes) {
   if (heading) document.title = $('nav').hidden ? 'Percolate admin' : heading.textContent + ' · Percolate admin';
   if (key === shown) return;
   shown = key;
+  if (SUB.test(key) && !(history.state && history.state.sub)) history.pushState({ sub: true }, '', '#' + page + '/open');
+  here = location.hash;
   window.scrollTo(0, 0);
   if (heading && document.activeElement === document.body) heading.focus({ preventScroll: true });
 }
-function go(p) { page = p; return render(); }
+// set while something typed hasn't been saved: a function that says whether it still differs
+let unsaved = null;
+async function leave() {
+  if (unsaved && unsaved() && !await ask('Leave without saving?', 'What you changed here will be lost.', 'Leave', 'danger')) return false;
+  unsaved = null;
+  return true;
+}
+addEventListener('beforeunload', e => { if (unsaved && unsaved()) e.preventDefault(); });
+
+async function go(p) {
+  if (!await leave()) return;
+  page = p;
+  if (location.hash !== '#' + p) history.pushState(null, '', '#' + p);
+  return render();
+}
+// a book, member or collection opened from a section: Back closes it and stays on the page
+const SUB = /^(book|member|collection) /;
+let here = '';
+addEventListener('popstate', async () => {
+  if (!token || $('nav').hidden) return;
+  if (!await leave()) return history.pushState({ sub: true }, '', here);
+  page = fromAddress();
+  render();
+});
+const fromAddress = () => SECTIONS.find(s => '#' + s === location.hash.split('/')[0]) || 'Overview';
 
 const SECTIONS = ['Overview', 'Members', 'Books', 'Sharing', 'Jobs', 'Duplicates', 'Reports', 'Backups', 'Updates', 'Server', 'Settings'];
 let counts = {};
@@ -220,7 +256,7 @@ function drawNav() {
   if (!nav.childElementCount) {
     nav.append(el('strong', { textContent: 'Percolate' }),
       ...SECTIONS.map(p => el('button', { type: 'button', id: 'nav-' + p, onclick: () => go(p) }, p, el('small'))),
-      el('button', { type: 'button', className: 'out', textContent: 'Sign out', onclick: () => signOut() }));
+      el('button', { type: 'button', className: 'out', textContent: 'Sign out', onclick: leaveForGood }));
   }
   const was = nav.hidden;
   nav.hidden = false;
@@ -240,7 +276,8 @@ async function overview() {
 }
 
 let turn = 0;
-async function render() {
+async function render(quietly) {
+  unsaved = null;
   const mine = ++turn, asked = page;
   if (!shown) { // nothing yet: the shape of a page
     const bar = () => el('div', { className: 'row ghost' }, el('i'));
@@ -248,7 +285,7 @@ async function render() {
     drawNav();
     $('main').replaceChildren(h1(asked), el('p', { className: 'soft', role: 'status', textContent: 'Loading…' }), el('div', { className: 'list', ariaHidden: 'true' }, bar(), bar(), bar()));
   }
-  if (!$('nav').hidden) { drawNav(); $('main').ariaBusy = 'true'; }
+  if (!$('nav').hidden) { drawNav(); if (quietly !== true) $('main').ariaBusy = 'true'; }
   try {
     const content = await pages[asked]();
     if (mine !== turn) return; // they have gone somewhere else since
@@ -263,6 +300,13 @@ async function render() {
     else if (err.status === 403 && token) notAdmin();
     else show('error', h1('Couldn’t load ' + asked), note(err.message), button('Try again', render, 'main'));
   }
+}
+
+async function leaveForGood() {
+  if (!await leave()) return;
+  // ends this sign-in on the server too; signing out here mustn't wait for it
+  authCall('/logout?scope=local').catch(() => {});
+  signOut();
 }
 
 const brand = () => el('p', { className: 'brand', textContent: 'Percolate' });
@@ -287,13 +331,40 @@ function form(title, text, fields, label, submit, extra, leave) {
   show(title, brand(), f);
   inputs[0].focus();
 }
-function keep(t) { token = t; sessionStorage.setItem('token', t); }
+// The sign-in lasts an hour and is renewed while the page is open, so typed work isn't lost.
+function keep(s) {
+  token = s.access_token;
+  sessionStorage.setItem('token', token);
+  if (s.refresh_token) sessionStorage.setItem('refresh', s.refresh_token);
+  renewLater();
+}
+let renewing = null, renewTimer;
+const left = () => (token ? me().exp * 1000 - Date.now() : 0);
+function renewLater() {
+  clearTimeout(renewTimer);
+  if (token) renewTimer = setTimeout(fresh, Math.max(30e3, left() - 5 * 60e3));
+}
+// renews if the sign-in is about to end; a failure is left for the request itself to report
+function fresh() {
+  const again = sessionStorage.getItem('refresh');
+  if (!server || !token || !again || left() > 5 * 60e3) return Promise.resolve();
+  renewing = renewing || call(server.auth_url + '/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: again }) }, null)
+    .then(s => { if (token) keep(s); }, renewLater).finally(() => { renewing = null; });
+  return renewing;
+}
+// a sleeping laptop misses the timer
+document.addEventListener('visibilitychange', () => { if (!document.hidden) fresh(); });
 function signOut(why) {
   turn++;
+  clearTimeout(renewTimer);
+  clearCovers();
+  unsaved = null;
   counts = {};
   page = 'Overview';
+  history.replaceState(null, '', location.pathname);
   token = null;
   sessionStorage.removeItem('token');
+  sessionStorage.removeItem('refresh');
   if ($('ask').open) $('ask').close('');
   askEmail(typeof why === 'string' ? why : '');
 }
@@ -314,7 +385,7 @@ function askEmail(why) {
     await call(server.auth_url + '/otp', { method: 'POST', body: JSON.stringify({ email, create_user: false }) }, null);
     form('Check your email', `Enter the code we sent to ${email}.`, [{ label: 'Code', auto: 'one-time-code', mode: 'numeric' }], 'Sign in', async ([code]) => {
       const s = await call(server.auth_url + '/verify', { method: 'POST', body: JSON.stringify({ type: 'email', email, token: code }) }, null);
-      keep(s.access_token);
+      keep(s);
       await secondFactor();
     }, null, button('Start over', () => signOut()));
   });
@@ -328,7 +399,7 @@ async function secondFactor() {
   const verify = async (id, code) => {
     const c = await authCall(`/factors/${id}/challenge`);
     const s = await authCall(`/factors/${id}/verify`, { challenge_id: c.id, code });
-    keep(s.access_token);
+    keep(s);
     await render();
   };
   if (factor) {
@@ -341,6 +412,25 @@ async function secondFactor() {
     [{ label: '6-digit code', auto: 'one-time-code', mode: 'numeric' }], 'Turn on', ([c]) => verify(made.id, c),
     [made.totp.qr_code ? el('img', { className: 'qr', alt: 'QR code for the key below', src: made.totp.qr_code.startsWith('<') ? 'data:image/svg+xml,' + encodeURIComponent(made.totp.qr_code) : made.totp.qr_code }) : null,
       el('p', { className: 'code', textContent: made.totp.secret })], button('Sign out', () => signOut()));
+}
+
+const covers = new Map();
+function clearCovers(id) {
+  for (const [key, url] of covers) {
+    if (id && key !== id) continue;
+    url.then(u => u && URL.revokeObjectURL(u));
+    covers.delete(key);
+  }
+}
+function cover(b, className = 'cover') {
+  const img = el('img', { className, alt: '' });
+  if (!b.cover) return img;
+  if (!covers.has(b.id)) {
+    covers.set(b.id, fresh().then(() => fetch(`/api/v1/admin/books/${b.id}/cover`, { headers: { Authorization: 'Bearer ' + token } }))
+      .then(r => (r.ok ? r.blob() : null)).then(x => x && URL.createObjectURL(x)).catch(() => null));
+  }
+  covers.get(b.id).then(u => { if (u) img.src = u; });
+  return img;
 }
 
 async function queue(kind) { await api('/admin/jobs', { kind }); toast('Added to the queue. It starts within a minute.'); }

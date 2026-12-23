@@ -16,12 +16,16 @@ pages.Settings = async () => {
   storage.step = 'any';
   const notice = el('textarea', { value: s.notice || '', maxLength: 2000 });
   const state = on => tag(on ? 'ok' : 'soft', on ? 'On' : 'Off');
+  const starts = el('small', { textContent: 'An hour from 0 to 23. Now ' + nightly(s.nightly_hour) });
 
   return [h1('Settings'), note('Changes are saved as you make them.'),
     h2('Limits'), list([
       row('Streams at once', 'The same person’s oldest stream stops first. A change takes up to half a minute', setting('max_streams', amount('Streams at once', s.max_streams, 1, 1000), Number)),
       row('Storage per member, in GB', 'Can be changed for each person', setting('default_storage_bytes', storage, fromGB)),
-      row('Nightly work starts at', 'An hour from 0 to 23, in UTC', setting('nightly_hour', amount('Hour nightly work starts', s.nightly_hour, 0, 23), Number)),
+      row('Nightly work starts at', starts, live(amount('Hour nightly work starts', s.nightly_hour, 0, 23), async v => {
+        await set('nightly_hour', Number(v));
+        starts.textContent = 'An hour from 0 to 23. Now ' + nightly(Number(v));
+      })),
     ]),
     h2('New members can'), list([
       row('Upload', 'Add books of their own', defaults.can_upload),
