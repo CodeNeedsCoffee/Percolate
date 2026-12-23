@@ -39,11 +39,14 @@ pages.Settings = async () => {
       row('Book details from outside', 'Looks up covers and descriptions', state(features.lookup)),
       row('Notices to admins', 'You get one when a job fails', button('Send me a test', async () => { await rpc('admin_test_notice'); toast('Sent; look in the app'); })),
     ]),
-    h2('Plugins'), addons ? list(addons.plugins.map(p => tagged(p.approved ? 'ok' : 'warn', p.approved ? 'On' : 'Waiting', row(p.name,
-      [`${PLUGINS[p.kind] || capital(p.kind)}. ${p.approved ? 'Approved' : 'Not running until you approve it'}`, `It can use the network. Fingerprint ${p.code_sha256.slice(0, 12)}`],
+    h2('Plugins'), addons && !addons.confined ? note('This server can’t fence plugins in. An approved plugin can read and change your books and read the server’s Firebase key file, so approve only ones you trust.') : null,
+    addons ? list(addons.plugins.map(p => tagged(p.approved ? 'ok' : 'warn', p.approved ? 'On' : 'Waiting', row(p.name,
+      [`${PLUGINS[p.kind] || capital(p.kind)}. ${p.approved ? 'Approved' : 'Not running until you approve it'}`, `${addons.confined ? 'It can use the network' : 'It has the server’s access to files and the network'}. Fingerprint ${p.code_sha256.slice(0, 12)}`],
       p.approved && p.kind === 'import' ? button('Run', async () => { await api(`/admin/plugins/${p.slug}/run`, {}); toast('Added to the queue. It starts within a minute.'); }) : null,
       // approval is for exactly the files listed, so a changed plugin asks again
-      p.approved ? button('Withdraw', approve(p, false)) : careful('Approve', `Let ${p.name} run?`, approve(p, true), 'It is a program that runs on your server and can use the network. Approve it only if you trust where it came from.')))),
+      p.approved ? button('Withdraw', approve(p, false)) : careful('Approve', `Let ${p.name} run?`, approve(p, true), addons.confined
+        ? 'It is a program that runs on your server and can use the network. Approve it only if you trust where it came from.'
+        : 'This server can’t fence it in: it can read and change your books, read the Firebase key file and use the network. Approve it only if you trust where it came from.')))),
       'No plugins in the server’s plugin folder') : list([row('No plugin folder is set up', 'Set one where the server runs to use plugins')]),
     catalogSection()];
 };

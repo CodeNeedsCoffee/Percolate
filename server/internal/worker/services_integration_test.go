@@ -228,7 +228,7 @@ func TestBackupNotifyAndImportPlugins(t *testing.T) {
 	b := newBench(t)
 	ctx := context.Background()
 	folder, out := t.TempDir(), t.TempDir()
-	b.w.Plugins = Plugins{Folder: folder, Runner: plugin.Runner{Self: []string{os.Args[0], "plugin-exec"}, Unconfined: true}}
+	b.w.Plugins = Plugins{Folder: folder, Runner: plugin.Runner{Self: []string{os.Args[0], "plugin-exec"}}}
 	add := func(slug, kind, script string) {
 		dir := filepath.Join(folder, slug)
 		if err := os.MkdirAll(dir, 0o755); err != nil {

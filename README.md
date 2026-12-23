@@ -152,11 +152,14 @@ Set `PERCOLATE_PLUGIN_CATALOG` to the https address of a list of plugins to inst
 list is JSON: `[{"slug", "name", "kind", "description", "version", "url", "sha256"}]`, where `url` is a zip of the
 plugin folder's files and `sha256` is the zip's. Only point it at a list you trust.
 
-An admin approves a plugin before it runs, and changing any of its files withdraws the approval. It gets none
-of the server's settings or keys, can't read the library, and can write only to its own temporary folder (an
-importer: the folder it fills). This uses Linux's Landlock; on a kernel without it plugins don't run unless you
-set `PERCOLATE_PLUGINS_UNCONFINED=yes`. A plugin **can** use the network, and runs as the same user as the
-server, so add only ones you trust. Keep a plugin's own passwords in its folder.
+An admin approves a plugin before it runs, and changing any of its files withdraws the approval. A plugin
+isn't handed the server's settings or keys, **can** use the network, and runs as the same user as the server.
+
+Where the kernel has Linux's Landlock, a plugin also can't read the library or the server's key files, and can
+write only to its own temporary folder (an importer: the folder it fills). **Some systems, ZimaOS among them,
+don't have it. There, approved plugins still run, with the server's own access to files: they can read and
+change the library and read the Firebase key file.** The admin page says when this is so. Add only plugins you
+trust, and keep a plugin's own passwords in its folder.
 
 ## License
 

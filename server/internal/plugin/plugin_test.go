@@ -35,7 +35,7 @@ func write(t *testing.T, folder, slug, script string) Plugin {
 	return p
 }
 
-func runner() Runner { return Runner{Self: []string{os.Args[0], "plugin-exec"}, Unconfined: true} }
+func runner() Runner { return Runner{Self: []string{os.Args[0], "plugin-exec"}} }
 
 func TestRunHasNoSecrets(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://secret")

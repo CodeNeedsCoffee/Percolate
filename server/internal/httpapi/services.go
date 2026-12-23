@@ -236,7 +236,7 @@ func (a *api) listPlugins(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plugins": list})
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": list, "confined": plugin.Confined()})
 }
 
 // catalog reads the host's chosen list, or says why there is none.

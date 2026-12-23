@@ -7,16 +7,14 @@ import (
 
 // Services are the optional settings for features that reach outside the server.
 type Services struct {
-	SMTP        SMTP
-	KindleMaxMB int    // largest book sent by email
-	Firebase    string // path to a service account file; empty turns push off
-	PluginDir   string // empty turns plugins off
-	// UnconfinedPlugins lets plugins run on a kernel that can't restrict what they read.
-	UnconfinedPlugins bool
-	PluginCatalog     string // https address of a list of plugins to install from; optional
-	Contact           string // given to Open Library so they can reach the host; optional
-	LookupOff         bool
-	UpdateRepo        string // "owner/name" on GitHub; empty turns the update check off
+	SMTP          SMTP
+	KindleMaxMB   int    // largest book sent by email
+	Firebase      string // path to a service account file; empty turns push off
+	PluginDir     string // empty turns plugins off
+	PluginCatalog string // https address of a list of plugins to install from; optional
+	Contact       string // given to Open Library so they can reach the host; optional
+	LookupOff     bool
+	UpdateRepo    string // "owner/name" on GitHub; empty turns the update check off
 }
 
 // SMTP is the mail account books are sent from.
@@ -50,14 +48,13 @@ func loadServices(getenv func(string) string) (Services, []error) {
 			From:     or(getenv("SMTP_FROM"), getenv("SMTP_USER")),
 			Name:     or(getenv("SMTP_NAME"), or(getenv("PERCOLATE_NAME"), "Percolate")),
 		},
-		KindleMaxMB:       number("PERCOLATE_KINDLE_MAX_MB", 25, 1, 200),
-		Firebase:          getenv("FIREBASE_SERVICE_ACCOUNT_FILE"),
-		PluginDir:         getenv("PERCOLATE_PLUGIN_DIR"),
-		UnconfinedPlugins: getenv("PERCOLATE_PLUGINS_UNCONFINED") == "yes",
-		PluginCatalog:     getenv("PERCOLATE_PLUGIN_CATALOG"),
-		Contact:           getenv("PERCOLATE_CONTACT"),
-		LookupOff:         getenv("PERCOLATE_LOOKUP") == "off",
-		UpdateRepo:        or(getenv("PERCOLATE_UPDATE_REPO"), upstream),
+		KindleMaxMB:   number("PERCOLATE_KINDLE_MAX_MB", 25, 1, 200),
+		Firebase:      getenv("FIREBASE_SERVICE_ACCOUNT_FILE"),
+		PluginDir:     getenv("PERCOLATE_PLUGIN_DIR"),
+		PluginCatalog: getenv("PERCOLATE_PLUGIN_CATALOG"),
+		Contact:       getenv("PERCOLATE_CONTACT"),
+		LookupOff:     getenv("PERCOLATE_LOOKUP") == "off",
+		UpdateRepo:    or(getenv("PERCOLATE_UPDATE_REPO"), upstream),
 	}
 	if getenv("PERCOLATE_UPDATE_CHECK") == "off" {
 		s.UpdateRepo = ""

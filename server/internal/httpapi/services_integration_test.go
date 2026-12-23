@@ -47,7 +47,7 @@ func withServices(t *testing.T, change func(*config.Config)) (*world, *worker.Wo
 		change(&c)
 	}
 	bg := &worker.Worker{DB: w.s.Pool(), Library: root, Plugins: worker.Plugins{Folder: c.PluginDir,
-		Runner: plugin.Runner{Self: []string{os.Args[0], "plugin-exec"}, Unconfined: true}}}
+		Runner: plugin.Runner{Self: []string{os.Args[0], "plugin-exec"}}}}
 	w.srv = httptest.NewServer(New(c, w.s, auth.New(c.SupabaseURL, secret), root, nil, bg))
 	t.Cleanup(w.srv.Close)
 	return w, bg
@@ -180,8 +180,11 @@ func TestLookupAndDetails(t *testing.T) {
 	}
 	admin := map[string]string{"Authorization": "Bearer " + tokenAt(t, w.admin, "aal2")}
 	code, _, data := w.call("GET", "/api/v1/admin/plugins", "", nil, admin)
-	var list struct{ Plugins []map[string]any }
-	if err := json.Unmarshal(data, &list); err != nil || code != 200 || len(list.Plugins) != 1 || list.Plugins[0]["approved"] != false {
+	var list struct {
+		Plugins  []map[string]any
+		Confined *bool
+	}
+	if err := json.Unmarshal(data, &list); err != nil || code != 200 || len(list.Plugins) != 1 || list.Plugins[0]["approved"] != false || list.Confined == nil {
 		t.Fatalf("%d %s", code, data)
 	}
 	if n := len(w.json("GET", "/api/v1/books/"+book+"/lookup", owner, nil, 200)["results"].([]any)); n != 1 {

@@ -132,8 +132,6 @@ func digest(dir string) (string, error) {
 type Runner struct {
 	// Self is this program, which confines the plugin before starting it.
 	Self []string
-	// Unconfined allows running on kernels without Landlock.
-	Unconfined bool
 }
 
 const maxAnswer = 1 << 20
@@ -148,13 +146,11 @@ func (c *capped) Write(p []byte) (int, error) {
 }
 
 // Run sends in to the plugin and decodes its answer into out, which may be nil. read lists
-// folders beyond its own that it may read; work is the one folder it may write.
+// folders beyond its own that it may read; work is the one folder it may write. On a kernel
+// without Landlock neither limit holds: the plugin has the server's access to files.
 func (r Runner) Run(ctx context.Context, p Plugin, in, out any, work string, read ...string) error {
 	confine := "yes"
 	if !Confined() {
-		if !r.Unconfined {
-			return errors.New("this kernel can't confine plugins; set PERCOLATE_PLUGINS_UNCONFINED=yes to run them anyway")
-		}
 		confine = "no"
 	}
 	input, err := json.Marshal(in)

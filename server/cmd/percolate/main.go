@@ -120,9 +120,9 @@ func newWorker(c config.Config, db *store.Store, library *os.Root) (*worker.Work
 			return nil, err
 		}
 		bg.Plugins = worker.Plugins{Folder: c.PluginDir,
-			Runner: plugin.Runner{Self: []string{self, "plugin-exec"}, Unconfined: c.UnconfinedPlugins}}
+			Runner: plugin.Runner{Self: []string{self, "plugin-exec"}}}
 		if !plugin.Confined() {
-			slog.Warn("this kernel can't confine plugins", "they_run", c.UnconfinedPlugins)
+			slog.Warn("this kernel can't confine plugins: approved ones have the server's access to files")
 		}
 	}
 	return bg, nil

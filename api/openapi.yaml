@@ -133,7 +133,7 @@ paths:
   /admin/update:
     get: { summary: "current, latest, newer, url, checked_at", responses: { "200": { description: Status } } }
   /admin/plugins:
-    get: { summary: "slug, name, kind, code_sha256, approved", responses: { "200": { description: Plugins } } }
+    get: { summary: "plugins (slug, name, kind, code_sha256, approved) and confined: false when this server can't limit what they reach", responses: { "200": { description: Plugins } } }
   /admin/plugins/{slug}:
     parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
     put: { summary: "Send {approved, code_sha256} with the digest that was shown", responses: { "200": { description: Saved } } }
