@@ -403,6 +403,16 @@ func (w *Worker) copyBooks(ctx context.Context, out *os.Root) (copied, missing i
 	if err := out.MkdirAll("books", 0o700); err != nil {
 		return 0, 0, err
 	}
+	// a copy cut short by a restart is of no use, and shouldn't be carried elsewhere
+	half, err := fs.Glob(out.FS(), "books/*.part")
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, name := range half {
+		if err := out.Remove(name); err != nil {
+			return 0, 0, err
+		}
+	}
 	// what the last index listed, so that copies of deleted files are still known for a while
 	old, err := ReadIndex(out, w.BackupKey)
 	if errors.Is(err, fs.ErrNotExist) {

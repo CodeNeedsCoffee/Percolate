@@ -25,7 +25,7 @@ import (
 var Kinds = map[string]time.Duration{
 	"metadata": 20 * time.Second,
 	"notify":   30 * time.Second,
-	"backup":   2 * time.Hour,
+	"backup":   12 * time.Hour, // a first upload of a whole library is slow
 	"import":   2 * time.Hour,
 }
 

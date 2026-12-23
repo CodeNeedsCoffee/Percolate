@@ -45,9 +45,14 @@ func TestBookCopies(t *testing.T) {
 	_ = library.WriteFile("A/one.m4b", []byte("one"), 0o640)
 
 	w := &Worker{DB: db, Library: library, BackupKey: "a-long-enough-backup-key"}
+	_ = out.MkdirAll("books", 0o700)
+	_ = out.WriteFile("books/cut-short.enc.part", []byte("half"), 0o600)
 	copied, missing, err := w.copyBooks(ctx, out)
 	if err != nil || copied != 1 || missing != 1 {
 		t.Fatalf("first: %d %d %v", copied, missing, err)
+	}
+	if _, err := out.Stat("books/cut-short.enc.part"); err == nil {
+		t.Fatal("a half-written copy is still there")
 	}
 	dest, err := os.OpenRoot(t.TempDir())
 	if err != nil {

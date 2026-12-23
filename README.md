@@ -226,10 +226,16 @@ tools, so anything more has to be in the folder, for example a single static bin
 
 | Kind | Given | Prints |
 |---|---|---|
-| `backup` | `{"event":"backup","dir"}`, after each backup. The files there are already encrypted | nothing |
+| `backup` | `{"event":"backup","dir"}`, after each backup while backups are on | nothing |
 | `notify` | `{"event":"notify","notice":{"event","text","data","created_at"}}`, for what admins are told | nothing |
 | `metadata` | `{"event":"lookup","title","author","isbn"}` | `{"books":[{"title","authors","isbn","year","description"}]}` |
 | `import` | `{"event":"import","dir"}`: fill `dir` with `Author/Book/` folders | nothing |
+
+**What a backup plugin gets.** `dir` is the whole backup, already encrypted: `database-*.sql.enc`,
+`books-index.enc` and `books/`. Copy all of it; a downloaded copy restores with the steps under "Restore a backup",
+given the key, which is not in the folder. A run may take 12 hours, and other jobs wait for it. Its working folder
+is emptied afterwards and an interrupted run starts again, so ask the destination what it already has. Exit with
+an error and a message on standard error if anything wasn't copied: admins are shown it.
 
 Set `PERCOLATE_PLUGIN_CATALOG` to the https address of a list of plugins to install them from the admin page. The
 list is JSON: `[{"slug", "name", "kind", "description", "version", "url", "sha256"}]`, where `url` is a zip of the
