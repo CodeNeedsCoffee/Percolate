@@ -94,6 +94,37 @@ With email on, the codes page shows nothing. Anyone who can reach your sign-in a
 a code to any address (at most 30 emails an hour), so keep an eye on the account. Proton is
 [not meant for bulk mail](https://proton.me/support/email-sending-limits).
 
+## Sign in with Apple and Google
+
+Off until you set them up; the app shows the buttons only on a server that has them. Members still need an
+invite: an Apple or Google account that was never invited gets nothing. An existing member is matched by email
+address, so someone who hides their email from Apple has to use the emailed code.
+
+The callback address both providers ask for is `<your sign-in address>/auth/v1/callback`, where the sign-in
+address is `API_URL` (or your Supabase project's URL).
+
+**Google** (console.cloud.google.com): create a project, set up the OAuth consent screen, then create an OAuth
+client of type "Web application" with the callback address as an authorised redirect URI. Keep the client ID
+and secret.
+
+**Apple** (developer.apple.com, needs a paid developer account): create an App ID with "Sign in with Apple",
+then a Services ID whose return URL is the callback address, then a key for Sign in with Apple. Apple's
+"secret" is a token you generate from that key, and it expires after at most 6 months, so note when to renew it.
+Apple requires Sign in with Apple in an iPhone app that offers Google, so the app hides Google on iPhone until
+Apple is set up too.
+
+**Your own server** (`compose.yaml`): put these in the settings file, then recreate the `auth` container.
+
+    GOOGLE_SIGN_IN=true
+    GOOGLE_CLIENT_ID=...
+    GOOGLE_SECRET=...
+    APPLE_SIGN_IN=true
+    APPLE_CLIENT_ID=<the Services ID>
+    APPLE_SECRET=<the generated token>
+
+**A Supabase project**: under Authentication, turn on the Google and Apple providers with the same values, and
+add `steeped://app/percolate` to the allowed redirect URLs.
+
 ## Optional services
 
 Each of these is off until you set it up, except book lookup and the update check, which only run when

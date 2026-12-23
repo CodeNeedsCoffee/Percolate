@@ -1,0 +1,90 @@
+-- Publish year, circle counts, listening now and problem reports (042). Uses its own users.
+\set ON_ERROR_STOP on
+-- a = admin, b = sharer, c = friend, d = stranger, e = limited child
+insert into auth.users (id) select ('00000000-0000-0000-0042-00000000000'||x)::uuid from unnest(array['a','b','c','d','e']) x;
+insert into profiles (id, username, display_name)
+  select ('00000000-0000-0000-0042-00000000000'||x)::uuid, 'f_'||x||x, x from unnest(array['a','b','c','d','e']) x;
+insert into private.staff values ('00000000-0000-0000-0042-00000000000a');
+insert into books (id, owner_id, title, visibility) values
+  ('20000000-0000-0000-0042-000000000001','00000000-0000-0000-0042-00000000000b','Shared','public');
+insert into friendships (user_a, user_b, requested_by, accepted_at) values
+ ('00000000-0000-0000-0042-00000000000b','00000000-0000-0000-0042-00000000000c','00000000-0000-0000-0042-00000000000b', now()),
+ ('00000000-0000-0000-0042-00000000000b','00000000-0000-0000-0042-00000000000e','00000000-0000-0000-0042-00000000000b', now());
+insert into account_limits (user_id, guardian_id) values
+ ('00000000-0000-0000-0042-00000000000e','00000000-0000-0000-0042-00000000000a');
+insert into groups (id, name, owner_id) values ('30000000-0000-0000-0042-000000000001','Club','00000000-0000-0000-0042-00000000000b');
+insert into group_members (group_id, user_id, joined_at)
+  select '30000000-0000-0000-0042-000000000001', ('00000000-0000-0000-0042-00000000000'||x)::uuid, now() - interval '1 day'
+    from unnest(array['b','c']) x
+  on conflict (group_id, user_id) do update set joined_at = excluded.joined_at;
+
+create function pg_temp.uid(who text) returns uuid language sql as $$ select ('00000000-0000-0000-0042-00000000000'||who)::uuid $$;
+create function pg_temp.login(who text, level text default 'aal2') returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub','00000000-0000-0000-0042-00000000000'||who,'aal',level,'role','authenticated')::text, false) $$;
+create function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
+begin if ok is not true then raise exception 'FAILED: %', what; end if; raise notice 'ok: %', what; end $$;
+create function pg_temp.denied(q text, what text) returns void language plpgsql as $$
+begin
+  begin execute q; exception when insufficient_privilege then raise notice 'ok: %', what; return; end;
+  raise exception 'FAILED: %', what;
+end $$;
+grant execute on all functions in schema pg_temp to authenticated, anon;
+
+set role authenticated;
+
+-- ---------- circle counts ----------
+select pg_temp.login('b');
+insert into group_posts (group_id, author_id, body) values
+  ('30000000-0000-0000-0042-000000000001', pg_temp.uid('b'), 'one'),
+  ('30000000-0000-0000-0042-000000000001', pg_temp.uid('b'), 'two');
+select pg_temp.check((select count(*) = 0 from circle_new_posts()), 'my own posts are not new to me');
+select pg_temp.login('c');
+select pg_temp.check((select posts = 2 from circle_new_posts()), 'a member counts posts since joining');
+select see_circle('30000000-0000-0000-0042-000000000001');
+select pg_temp.check((select count(*) = 0 from circle_new_posts()), 'opening the circle clears the count');
+select pg_temp.login('d');
+select pg_temp.denied($q$ select see_circle('30000000-0000-0000-0042-000000000001') $q$, 'an outsider cannot mark a circle');
+
+-- ---------- listening now ----------
+select pg_temp.login('b');
+select listening_beat('20000000-0000-0000-0042-000000000001', 1000);
+select pg_temp.login('c');
+select pg_temp.check((select count(*) = 0 from friends_listening()), 'nothing is shared until chosen');
+select pg_temp.denied('select * from listening_now', 'the table itself is closed');
+select pg_temp.login('b');
+insert into privacy_settings (user_id, share_listening) values (pg_temp.uid('b'), true)
+  on conflict (user_id) do update set share_listening = true;
+select pg_temp.check(listening_beat('20000000-0000-0000-0042-000000000001', 1000) is null, 'nobody has joined yet');
+select pg_temp.login('d');
+select pg_temp.check((select count(*) = 0 from friends_listening()), 'a stranger sees nothing');
+select pg_temp.denied($q$ select * from join_listener('00000000-0000-0000-0042-00000000000b') $q$, 'a stranger cannot join');
+select pg_temp.login('e');
+select pg_temp.check((select count(*) = 0 from friends_listening()), 'a limited account needs the contact approved');
+select pg_temp.login('c');
+select pg_temp.check((select title = 'Shared' from friends_listening()), 'a friend sees it');
+select pg_temp.check((select book = '20000000-0000-0000-0042-000000000001' from join_listener(pg_temp.uid('b'))), 'a friend can join');
+select pg_temp.check((select host_id = pg_temp.uid('b') and control = 'host' from jam_sessions), 'the sharer leads');
+select pg_temp.login('b');
+select pg_temp.check(listening_beat('20000000-0000-0000-0042-000000000001', 2000) = (select id from jam_sessions),
+  'the sharer is told of the join');
+insert into blocks (blocker, blocked) values (pg_temp.uid('b'), pg_temp.uid('c'));
+select pg_temp.login('c');
+select pg_temp.check((select count(*) = 0 from friends_listening()), 'a block hides it');
+select pg_temp.login('b');
+select listening_stop();
+
+-- ---------- problem reports ----------
+select pg_temp.login('c');
+insert into reports (reporter_id, subject_type, subject_id, reason)
+  values (pg_temp.uid('c'), 'problem', '20000000-0000-0000-0042-000000000001', 'Chapter 2 is silent');
+select pg_temp.login('a');
+select pg_temp.check((select exists (select 1 from jsonb_array_elements(admin_reports()) r
+  where r->>'subject_type' = 'problem' and r->>'content' = 'Shared')), 'the admin sees the problem and its book');
+do $$ begin
+  perform admin_close_report((select id from reports where subject_type = 'problem'), true);
+  raise exception 'FAILED: a problem report removed something';
+exception when sqlstate '22023' then raise notice 'ok: there is nothing to remove';
+end $$;
+select admin_close_report((select id from reports where subject_type = 'problem'), false);
+select pg_temp.check((select resolved_at is not null from reports where subject_type = 'problem'), 'dismissed');
+reset role;

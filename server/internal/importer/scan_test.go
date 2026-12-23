@@ -54,3 +54,12 @@ func TestScan(t *testing.T) {
 		t.Fatal(name, n)
 	}
 }
+
+func TestYear(t *testing.T) {
+	for in, want := range map[string]int{"2025": 2025, " 1897 ": 1897, "": 0, "soon": 0, "0": 0, "20251": 0} {
+		got := year(in)
+		if (got == nil && want != 0) || (got != nil && *got != want) {
+			t.Errorf("year(%q) = %v, want %d", in, got, want)
+		}
+	}
+}

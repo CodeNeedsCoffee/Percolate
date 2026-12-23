@@ -203,9 +203,9 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 		ms := int64(d.Chapters[len(d.Chapters)-1].End * 1000)
 		duration = &ms
 	}
-	err = tx.QueryRow(ctx, `insert into public.books (work_id, owner_id, title, subtitle, description, language, duration_ms, isbn, asin)
-		values ($1, $2, $3, nullif($4,''), nullif($5,''), nullif($6,''), $7, nullif($8,''), nullif($9,'')) returning id::text`,
-		work, owner, d.Title, d.Subtitle, d.Description, d.Language, duration, isbn, asin).Scan(&book)
+	err = tx.QueryRow(ctx, `insert into public.books (work_id, owner_id, title, subtitle, description, language, duration_ms, isbn, asin, published_year)
+		values ($1, $2, $3, nullif($4,''), nullif($5,''), nullif($6,''), $7, nullif($8,''), nullif($9,''), $10) returning id::text`,
+		work, owner, d.Title, d.Subtitle, d.Description, d.Language, duration, isbn, asin, year(d.PublishedYear)).Scan(&book)
 	if err != nil {
 		return work, err
 	}

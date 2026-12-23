@@ -21,16 +21,17 @@ type Chapter struct {
 
 // Details is what metadata.json holds, or what folder names suggest without it.
 type Details struct {
-	Title       string    `json:"title"`
-	Subtitle    string    `json:"subtitle"`
-	Authors     []string  `json:"authors"`
-	Narrators   []string  `json:"narrators"`
-	Series      []string  `json:"series"` // "Name #2"
-	Description string    `json:"description"`
-	Language    string    `json:"language"`
-	ISBN        string    `json:"isbn"`
-	ASIN        string    `json:"asin"`
-	Chapters    []Chapter `json:"chapters"`
+	Title         string    `json:"title"`
+	Subtitle      string    `json:"subtitle"`
+	Authors       []string  `json:"authors"`
+	Narrators     []string  `json:"narrators"`
+	Series        []string  `json:"series"` // "Name #2"
+	Description   string    `json:"description"`
+	Language      string    `json:"language"`
+	ISBN          string    `json:"isbn"`
+	ASIN          string    `json:"asin"`
+	PublishedYear string    `json:"publishedYear"`
+	Chapters      []Chapter `json:"chapters"`
 }
 
 // Item is one book found on disk.
@@ -191,4 +192,13 @@ func SplitSeries(s string) (string, *float64) {
 		}
 	}
 	return strings.TrimSpace(s), nil
+}
+
+// year reads a publish year; nil when there is no usable one.
+func year(s string) *int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 1 || n > 9999 {
+		return nil
+	}
+	return &n
 }

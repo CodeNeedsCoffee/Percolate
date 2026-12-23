@@ -74,12 +74,12 @@ pages.Reports = async () => {
     rpc('admin_reports'),
     rest('rating_suggestions?status=eq.pending&select=id,warning,spice,books!inner(title,owner_id)&books.owner_id=is.null'),
   ]);
-  const kinds = { review: 'Review', post: 'Circle post', bookmark: 'Highlight or note', profile: 'Profile', book: 'Book', plugin: 'Plugin' };
+  const kinds = { review: 'Review', post: 'Circle post', bookmark: 'Highlight or note', profile: 'Profile', book: 'Book', plugin: 'Plugin', problem: 'Problem with a book' };
   return [h1('Reports'), note('Things members asked you to look at.'),
     h2('Open'), list(reports.map(r => row((kinds[r.subject_type] || r.subject_type) + (r.author ? ' by ' + r.author : ''),
       [r.content ? `“${r.content}”` : 'Already gone', `${r.reporter} says: ${r.reason}`, 'Reported ' + when(r.created_at)],
       r.subject_type === 'profile' ? button('Open members', () => go('Members'))
-        : !r.content ? null : danger('Remove it', `Remove this ${(kinds[r.subject_type] || 'item').toLowerCase()}?`, async () => { await rpc('admin_close_report', { p_report: r.id, p_remove: true }); toast('Removed'); await render(); },
+        : !r.content || r.subject_type === 'problem' ? null : danger('Remove it', `Remove this ${(kinds[r.subject_type] || 'item').toLowerCase()}?`, async () => { await rpc('admin_close_report', { p_report: r.id, p_remove: true }); toast('Removed'); await render(); },
           r.subject_type === 'book' ? 'It can be restored for 30 days.' : r.subject_type === 'plugin' ? 'It stops running until you approve it again.' : 'This can’t be undone.'),
       button('Dismiss', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: false }))))), 'No open reports'),
     h2('Rating suggestions for catalog books'), list(suggestions.map(s => row(s.books.title, s.warning ? 'Warning: ' + s.warning : 'Spice level ' + s.spice,
