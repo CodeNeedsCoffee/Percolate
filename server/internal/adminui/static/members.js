@@ -25,12 +25,19 @@ pages.Members = async () => {
     }))]));
   }, 'main');
   const pending = invites.map(i => row('Invite from ' + i.created_by, `Unused, expires ${when(i.expires_at)}`,
-    danger('Cancel', 'Cancel this invite?', async () => { await rpc('cancel_invite', { p_id: i.id }); await render(); })));
+    danger('Cancel', 'Cancel this invite?', async () => { await rpc('cancel_invite', { p_id: i.id }); toast('Cancelled'); await render(); }, 'Its link stops working.', 'Cancel invite')));
 
-  const name = input('Name'), username = input('Username');
+  const name = needed(input('Name')), username = needed(input('Username'));
+  Object.assign(username, { pattern: '[a-z0-9_]{3,30}', autocapitalize: 'none' });
   const guardian = select('Guardian', members.filter(m => !m.child && !m.disabled).map(m => [m.id, m.display_name]), me().sub);
   const age = amount('Highest age rating they may see', 10, 0, 18);
   const child = button('Add child', async () => {
+    if (!valid(name)) return;
+    if (!username.checkValidity()) {
+      username.focus();
+      return toast('A username is 3 to 30 small letters, numbers or _.', 8);
+    }
+    if (!valid(age)) return;
     await api('/admin/children', { username: username.value.trim(), display_name: name.value.trim(), guardian_id: guardian.value, max_age: Number(age.value) });
     toast('Added. Their guardian pairs the child’s device in the app.');
     await render();
@@ -57,6 +64,7 @@ function permissions(m) {
   return c;
 }
 
+const PLATFORMS = { ios: 'iPhone or iPad', android: 'Android', web: 'Web', koreader: 'KOReader', other: 'Other device' };
 // one member, with everything that can be done to them
 async function member(id) {
   const m = (await rpc('admin_members')).find(x => x.id === id);
@@ -70,13 +78,15 @@ async function member(id) {
     value: m.storage_limit == null ? '' : +(m.storage_limit / GB).toFixed(1) });
   live(gb, v => rpc('admin_set_storage', { p_user: id, p_bytes: v === '' ? null : Math.round(Number(v) * GB) }));
 
-  const devices = m.devices.map(d => row(d.name, `${d.platform}, last seen ${when(d.last_seen)}`,
-    danger('Remove', `Remove ${d.name}?`, () => act(() => rpc('admin_remove_device', { p_device: d.id }), 'Removed'))));
+  const devices = m.devices.map(d => row(d.name, `${PLATFORMS[d.platform] || d.platform}, last seen ${when(d.last_seen)}`,
+    danger('Remove', `Remove ${d.name}?`, () => act(() => rpc('admin_remove_device', { p_device: d.id }), 'Removed'), 'It drops off this list. To make it sign in again, use Sign out everywhere.')));
 
-  const search = input('Book title'), found = el('div'), answer = el('p', { role: 'status' });
+  const search = needed(input('Book title')), found = el('div'), answer = el('p', { role: 'status' });
   const why = button('Look', async () => {
+    if (!valid(search)) return;
+    answer.textContent = '';
     const books = await rpc('admin_books', { p_query: search.value.trim() });
-    found.replaceChildren(list(books.slice(0, 8).map(b => row(b.title, b.owner || 'shared catalog', button('Why?', async () => {
+    found.replaceChildren(first8(books), list(books.slice(0, 8).map(b => row(b.title, b.owner || 'shared catalog', button('Why?', async () => {
       const r = await rpc('admin_why', { p_user: id, p_book: b.id });
       answer.textContent = `${b.title}: ${r.can_read ? 'they can see it. ' : 'they can’t see it. '}${r.reasons.join(' ')}`;
     }))), 'No books match'));
@@ -86,27 +96,28 @@ async function member(id) {
   if (!m.child) {
     actions.push(row('Sign-in email', 'Sends them a code at ' + m.email, button('Send', () => act(() => api(`/admin/members/${id}/sign-in-email`, {}), 'Sent'))));
   }
-  actions.push(row('Sign out everywhere', 'Every device has to sign in again', danger('Sign out', `Sign ${m.display_name} out everywhere?`, () => act(() => rpc('admin_sign_out', { p_user: id }), 'Signed out'))));
+  actions.push(row('Sign out everywhere', 'Every device has to sign in again', danger('Sign out', `Sign ${m.display_name} out everywhere?`, () => act(() => rpc('admin_sign_out', { p_user: id }), 'Signed out'), mine ? 'That’s you: this page will ask you to sign in again too.' : 'Every device has to sign in again.')));
   if (!mine) {
     if (m.second_factor) {
       actions.push(row('Lost second factor', 'Only after you’re sure it’s really them',
-        danger('Reset', `Turn off two-factor for ${m.display_name}?`, () => act(() => api(`/admin/members/${id}/reset-factor`, {}), 'Reset'))));
+        danger('Reset', `Turn off two-factor for ${m.display_name}?`, () => act(() => api(`/admin/members/${id}/reset-factor`, {}), 'Turned off. They can set it up again in the app'), 'Until they set it up again, an emailed code is enough to get in.', 'Turn off')));
     }
     if (!m.child) {
       actions.push(row('Admin', 'Admins manage members, books and the server',
-        danger(m.admin ? 'Remove admin' : 'Make admin', `${m.admin ? 'Stop' : 'Make'} ${m.display_name} ${m.admin ? 'being' : 'an'} admin?`,
-          () => act(() => rpc('admin_set_admin', { p_user: id, p_admin: !m.admin }), 'Done'))));
+        m.admin ? danger('Remove admin', `Stop ${m.display_name} being an admin?`, () => act(() => rpc('admin_set_admin', { p_user: id, p_admin: false }), 'No longer an admin'), 'They stay a member.')
+          : careful('Make admin', `Make ${m.display_name} an admin?`, () => act(() => rpc('admin_set_admin', { p_user: id, p_admin: true }), 'Now an admin'), 'They can manage every member, book and setting, and remove other admins.')));
     }
     if (!m.admin) {
-      actions.push(row(m.disabled ? 'Disabled' : 'Disable', 'They can’t use the server; nothing is deleted',
-        danger(m.disabled ? 'Enable' : 'Disable', `${m.disabled ? 'Enable' : 'Disable'} ${m.display_name}?`,
-          () => act(() => rpc('admin_set_disabled', { p_user: id, p_disabled: !m.disabled }), 'Done'))));
+      actions.push(m.disabled
+        ? row('Disabled', 'They can’t use the server; nothing is deleted', button('Enable', () => act(() => rpc('admin_set_disabled', { p_user: id, p_disabled: false }), 'Enabled')))
+        : row('Disable', 'They can’t use the server; nothing is deleted',
+          danger('Disable', `Disable ${m.display_name}?`, () => act(() => rpc('admin_set_disabled', { p_user: id, p_disabled: true }), 'Disabled'), 'They can’t use the server until you enable them. Nothing is deleted.')));
       actions.push(row('Remove member', 'Deletes their account, books, progress and any child accounts they look after',
-        danger('Remove', `Remove ${m.display_name} and everything of theirs? This cannot be undone.`, async () => {
+        danger('Remove', `Remove ${m.display_name} and everything of theirs?`, async () => {
           await api('/admin/members/' + id, null, 'DELETE');
           toast('Removed');
           go('Members');
-        })));
+        }, 'Their account, books, progress and any child accounts they look after are deleted. This can’t be undone.', 'Remove for good')));
     }
   }
 
@@ -118,5 +129,5 @@ async function member(id) {
         row('Sees my books', 'All the books you own', p.sees)],
       row('Storage limit, in GB', `${stored(m.storage_used)} used. Leave empty for the server’s default`, gb)].flat()),
     h2('Account'), list(actions), h2('Devices'), list(devices, 'No devices yet'),
-    h2('Why can’t they see a book?'), tools(search, why), answer, found);
+    h2('Why can’t they see a book?'), tools(field('Book title', search), why), answer, found);
 }

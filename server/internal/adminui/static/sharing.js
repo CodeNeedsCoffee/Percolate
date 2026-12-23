@@ -18,7 +18,7 @@ pages.Sharing = async () => {
   const then = async run => {
     try { await run(); } catch (err) {
       // the database's own refusal: sharing is only with people whose profile you can see
-      throw err.code === '42501' ? new Error('You can only choose people whose profile you can see. Add them as a friend in the app first.') : err;
+      throw err.message === 'You’re not allowed to do that.' ? new Error('You can only choose people whose profile you can see. Add them as a friend in the app first.') : err;
     }
     await render();
   };
@@ -27,41 +27,41 @@ pages.Sharing = async () => {
     return control;
   };
 
-  const groupName = input('New group name');
+  const groupName = needed(input('New group name'));
   const groupRows = groups.map(g => {
     const add = select('Add to ' + g.name, [['', 'Add someone…'], ...others.filter(m => !g.access_group_members.some(x => x.member_id === m.id)).map(m => [m.id, m.display_name])]);
     pick(add, () => rest('access_group_members', { group_id: g.id, member_id: add.value }));
     return row(g.name, '', g.access_group_members.map(x => chip(person(x.member_id),
       () => then(() => rest(`access_group_members?group_id=eq.${g.id}&member_id=eq.${x.member_id}`, null, 'DELETE')))), add,
-      danger('Delete', `Delete the group ${g.name}?`, () => then(() => rest('access_groups?id=eq.' + g.id, null, 'DELETE'))));
+      danger('Delete', `Delete the group ${g.name}?`, () => then(() => rest('access_groups?id=eq.' + g.id, null, 'DELETE')), 'The people stay members, but lose what was shared with the group.'));
   });
 
-  const collectionName = input('New collection name');
+  const collectionName = needed(input('New collection name'));
   const collections = libraries.map(l => {
     const share = select('Share ' + l.name, [['', 'Share with…'], ...everyone()]);
     pick(share, () => rest('library_access', { library_id: l.id, ...target(share.value) }));
     return row(l.name, l.all_books ? 'All your books' : count(l.library_books.length, 'book'),
       l.library_access.map(a => chip(who(a), () => then(() => rest('library_access?id=eq.' + a.id, null, 'DELETE')))), share,
       l.all_books ? null : button('Books', () => collectionBooks(l, mine)),
-      l.all_books ? null : danger('Delete', `Delete the collection ${l.name}? The books stay.`, () => then(() => rest('libraries?id=eq.' + l.id, null, 'DELETE'))));
+      l.all_books ? null : danger('Delete', `Delete the collection ${l.name}?`, () => then(() => rest('libraries?id=eq.' + l.id, null, 'DELETE')), 'The books stay, but people who saw them only through it no longer will.'));
   });
 
   const search = input('One of your books'), found = el('div');
   const blocked = select('Block from', everyone());
   const look = button('Find', async () => {
     const books = await rest(`books?owner_id=eq.${mine}&deleted_at=is.null&title=ilike.${encodeURIComponent('*' + search.value.trim() + '*')}&select=id,title&limit=8`);
-    found.replaceChildren(list(books.map(b => row(b.title, '', danger('Block', `Hide “${b.title}” from them?`,
+    found.replaceChildren(list(books.map(b => row(b.title, '', danger('Block', `Hide “${b.title}” from ${blocked.selectedOptions[0].textContent.replace('Group: ', '')}?`,
       () => then(() => rest('book_rules', { book_id: b.id, allow: false, ...target(blocked.value) }))))), 'No books of yours match'));
   });
 
   return [h1('Sharing'), note('This is about your own books. Members share theirs in the app.'),
     h2('Groups of people'), list(groupRows, 'No groups yet'),
-    tools(groupName, button('Add group', () => then(() => rest('access_groups', { owner_id: mine, name: groupName.value.trim() })))),
+    tools(field('New group name', groupName), button('Add group', () => valid(groupName) && then(() => rest('access_groups', { owner_id: mine, name: groupName.value.trim() })))),
     h2('Collections'), list(collections, 'No collections yet'),
-    tools(collectionName, button('Add collection', () => then(() => rest('libraries', { owner_id: mine, name: collectionName.value.trim() })))),
+    tools(field('New collection name', collectionName), button('Add collection', () => valid(collectionName) && then(() => rest('libraries', { owner_id: mine, name: collectionName.value.trim() })))),
     h2('Blocked titles'), list(rules.map(r => row(r.books.title, 'Hidden from ' + who(r),
       button('Unblock', () => then(() => rest('book_rules?id=eq.' + r.id, null, 'DELETE'))))), 'Nothing is blocked'),
-    tools(field('Title', search), field('Hide it from', blocked), look), found];
+    everyone().length ? tools(field('One of your books', search), field('Hide it from', blocked), look) : note('Nobody else is here yet to hide a book from.'), found];
 };
 
 async function collectionBooks(l, mine) {
@@ -75,5 +75,5 @@ async function collectionBooks(l, mine) {
   });
   show('collection ' + l.id, back('Back to sharing', () => render()), h1(l.name), list(inside.map(x => row(x.books ? x.books.title : 'A book', '',
     button('Remove', async () => { await rest(`library_books?library_id=eq.${l.id}&book_id=eq.${x.book_id}`, null, 'DELETE'); await again(); }))), 'No books in it'),
-    tools(search, look), found);
+    h2('Add a book'), tools(field('One of your books', search), look), found);
 }

@@ -16,13 +16,27 @@ function el(tag, props, ...kids) {
 const h1 = text => el('h1', { textContent: text, tabIndex: -1 });
 const h2 = text => el('h2', { textContent: text });
 const note = text => el('p', { className: 'soft', textContent: text });
-const row = (title, sub, ...rest) => el('div', { className: 'row' }, el('div', { className: 'text' }, el('b', { textContent: title }),
-  [sub].flat().filter(Boolean).map(s => (s instanceof Node ? s : el('small', { textContent: s })))), ...rest);
+const row = (title, sub, ...rest) => {
+  const acts = rest.flat().filter(Boolean); // several controls stay together when a narrow screen wraps them
+  return el('div', { className: 'row' }, el('div', { className: 'text' }, el('b', { textContent: title }),
+    [sub].flat().filter(Boolean).map(s => (s instanceof Node ? s : el('small', { textContent: s })))),
+  acts.length > 1 ? el('div', { className: 'acts' }, acts) : acts);
+};
 // a word as well as a color: bad, warn or ok
 const tag = (kind, text) => el('span', { className: 'tag ' + kind, textContent: text });
 const tagged = (kind, text, r) => { r.prepend(tag(kind, text)); return r; };
 const list = (rows, empty) => el('div', { className: 'list' }, rows.length ? rows : row(empty || 'Nothing here yet'));
-const tools = (...kids) => el('div', { className: 'tools' }, ...kids);
+// a row of fields and what to do with them; Enter in a field presses the first button
+const tools = (...kids) => {
+  const t = el('div', { className: 'tools' }, ...kids);
+  t.onkeydown = e => {
+    const first = t.querySelector('button.btn');
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT' || e.target.type === 'checkbox' || e.target.type === 'file' || !first) return;
+    e.preventDefault();
+    first.click();
+  };
+  return t;
+};
 const back = (label, run) => el('div', { className: 'tools back' }, button(label, run));
 let toastTimer;
 function toast(text, seconds = 3.5) {
@@ -40,12 +54,17 @@ function when(t) {
     d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
   return `${day}, ${clock(d)}`;
 }
-const size = n => (n == null ? '' : n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 || !n ? Math.round(n / 1e6) + ' MB' : Math.ceil(n / 1e3) + ' kB');
+const size = n => (n == null ? '' : n >= 1e12 ? +(n / 1e12).toFixed(1) + ' TB' : n >= 1e9 ? +(n / 1e9).toFixed(1) + ' GB' : n >= 1e6 || !n ? Math.round(n / 1e6) + ' MB' : Math.ceil(n / 1e3) + ' kB');
 const capital = text => text[0].toUpperCase() + text.slice(1);
+const day = t => new Date(t + 'T00:00').toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+const first8 = found => (found.length > 8 ? note('The first 8. Type more of the title to see others.') : '');
 const count = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
 const names3 = list => new Intl.ListFormat('en').format(list);
 
-function failed(err) { if (err.status === 401) signOut(); else toast(err.message, 8); }
+function failed(err) {
+  if (err.status === 401) signOut('Your sign-in ended. Sign in again to carry on.');
+  else toast(err.message, 8);
+}
 
 // a button that runs something once at a time and says what went wrong
 function button(label, onclick, kind) {
@@ -54,10 +73,51 @@ function button(label, onclick, kind) {
     b.disabled = true;
     try { await onclick(); } catch (err) { failed(err); }
     b.disabled = false;
+    if (b.isConnected && document.activeElement === document.body) b.focus();
   };
   return b;
 }
-const danger = (label, question, run) => button(label, async () => { if (confirm(question)) await run(); }, 'danger');
+
+// asks in a dialog of the page's own. Gives back true, or the text when there is a field; null if they back out
+function ask(question, text, label, kind, asked) {
+  const d = $('ask');
+  const no = el('button', { className: 'btn', type: 'button', textContent: label.startsWith('Cancel') ? 'Keep it' : 'Cancel', onclick: () => d.close('') });
+  const yes = el('button', { className: 'btn main' + (kind === 'danger' ? ' danger' : ''), textContent: label });
+  const f = el('form', { method: 'dialog' }, el('h2', { id: 'ask-title', textContent: question }), text ? note(text) : null,
+    asked ? field(asked.ariaLabel, asked) : null, el('div', { className: 'answers' }, no, yes));
+  f.onsubmit = e => {
+    e.preventDefault();
+    if (!asked || valid(asked)) d.close('yes');
+  };
+  d.replaceChildren(f);
+  d.returnValue = '';
+  d.showModal();
+  (asked || (kind === 'danger' ? no : yes)).focus();
+  if (asked) asked.select();
+  return new Promise(resolve => {
+    d.onclose = () => resolve(d.returnValue !== 'yes' ? null : asked ? asked.value.trim() : true);
+  });
+}
+const danger = (label, question, run, text, verb) => button(label, async () => { if (await ask(question, text, verb || label, 'danger')) await run(); }, 'danger');
+const careful = (label, question, run, text, verb) => button(label, async () => { if (await ask(question, text, verb || label)) await run(); });
+
+// checks fields and marks the first that isn't right
+function valid(...controls) {
+  for (const c of controls) {
+    const empty = c.required && !c.value.trim();
+    if (!empty && c.checkValidity()) continue;
+    const { min, max, ariaLabel: what } = c;
+    const problem = empty ? `Fill in “${what}” first.` : c.type === 'email' ? 'Write a whole email address, like name@example.com.'
+      : c.type !== 'number' ? `“${what}” isn’t filled in right.` : min && max ? `“${what}” has to be a whole number from ${min} to ${max}.` : `“${what}” has to be a number${min ? ', ' + min + ' or more' : ''}.`;
+    c.ariaInvalid = 'true';
+    c.addEventListener('input', () => { c.ariaInvalid = null; }, { once: true });
+    c.focus();
+    toast(problem, 8);
+    return false;
+  }
+  return true;
+}
+const needed = control => Object.assign(control, { required: true });
 // something already chosen, that a press takes away again
 function chip(text, run) {
   const b = button('', run, 'chip');
@@ -69,8 +129,9 @@ function chip(text, run) {
   b.append(text, x);
   return b;
 }
-const input = (label, value, type) => el('input', { type: type || 'text', value: value ?? '', ariaLabel: label, placeholder: label });
+const input = (label, value, type) => el('input', { type: type || 'text', value: value ?? '', ariaLabel: label });
 const amount = (label, value, min = 0, max = '') => el('input', { type: 'number', value: value ?? '', ariaLabel: label, min, max, required: true });
+const optional = (label, value, min, max) => el('input', { type: 'number', value: value ?? '', ariaLabel: label, min, max });
 const field = (label, control) => el('label', { className: 'field' }, el('span', { textContent: label }), control);
 const check = (label, checked) => { const box = el('input', { type: 'checkbox', checked: !!checked }); return { box, label: el('label', {}, box, label) }; };
 const box = (label, checked, disabled) => el('input', { type: 'checkbox', checked: !!checked, disabled: !!disabled, ariaLabel: label });
@@ -86,7 +147,7 @@ function live(control, save) {
   const key = control.type === 'checkbox' ? 'checked' : 'value';
   let last = control[key];
   control.onchange = () => {
-    if (!control.reportValidity()) return;
+    if (!valid(control)) return;
     const now = control[key];
     saving = saving.then(async () => {
       try {
@@ -102,12 +163,32 @@ function live(control, save) {
   return control;
 }
 
+// turns the services' own error text into something to act on
+const PROBLEMS = {
+  otp_expired: 'That code is wrong or too old. Check the newest email, or start over for a new code.',
+  mfa_verification_failed: 'That code didn’t match. Wait for the next one in your app and try it.',
+  otp_disabled: 'No account uses that address. Check the spelling, or use the one you signed up with.',
+  over_email_send_rate_limit: 'A code was just sent. Wait a minute before asking for another.',
+};
+function explain(status, body) {
+  const raw = (body && (body.error || body.msg || body.message)) || '';
+  if (body && PROBLEMS[body.error_code]) return PROBLEMS[body.error_code];
+  if (status === 429) return 'Too many tries. Wait a few minutes, then try again.';
+  if (/duplicate key/.test(raw)) return 'That’s already there.';
+  if (/row-level security|permission denied/.test(raw)) return 'You’re not allowed to do that.';
+  if (/violates|invalid input|out of range/.test(raw)) return 'The server can’t accept one of those values. Check them and try again.';
+  if (!raw) return status >= 500 ? 'The server had a problem. Try again, or look at the warnings under Server.' : 'That didn’t work. Try again.';
+  return capital(raw) + (/[.!?]$/.test(raw) ? '' : '.');
+}
+async function reach(url, options) {
+  try { return await fetch(url, options); } catch { throw new Error('Couldn’t reach the server. Check your connection, then try again.'); }
+}
 async function call(url, options = {}, auth = token) {
   const headers = { 'Content-Type': 'application/json', apikey: server ? server.supabase_anon_key : '', ...options.headers };
   if (auth) headers.Authorization = 'Bearer ' + auth;
-  const res = await fetch(url, { ...options, headers });
+  const res = await reach(url, { ...options, headers });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error((body && (body.error || body.msg || body.message)) || 'request failed'), { status: res.status, code: body && body.code });
+  if (!res.ok) throw Object.assign(new Error(explain(res.status, body)), { status: res.status, code: body && body.code });
   return body;
 }
 const send = (url, body, method, headers) => call(url, { method: method || (body ? 'POST' : 'GET'), body: body ? JSON.stringify(body) : undefined, headers });
@@ -139,7 +220,7 @@ function drawNav() {
   if (!nav.childElementCount) {
     nav.append(el('strong', { textContent: 'Percolate' }),
       ...SECTIONS.map(p => el('button', { type: 'button', id: 'nav-' + p, onclick: () => go(p) }, p, el('small'))),
-      el('button', { type: 'button', className: 'out', textContent: 'Sign out', onclick: signOut }));
+      el('button', { type: 'button', className: 'out', textContent: 'Sign out', onclick: () => signOut() }));
   }
   const was = nav.hidden;
   nav.hidden = false;
@@ -161,6 +242,12 @@ async function overview() {
 let turn = 0;
 async function render() {
   const mine = ++turn, asked = page;
+  if (!shown) { // nothing yet: the shape of a page
+    const bar = () => el('div', { className: 'row ghost' }, el('i'));
+    $('nav').hidden = false;
+    drawNav();
+    $('main').replaceChildren(h1(asked), el('p', { className: 'soft', role: 'status', textContent: 'Loading…' }), el('div', { className: 'list', ariaHidden: 'true' }, bar(), bar(), bar()));
+  }
   if (!$('nav').hidden) { drawNav(); $('main').ariaBusy = 'true'; }
   try {
     const content = await pages[asked]();
@@ -171,21 +258,26 @@ async function render() {
     if (asked !== 'Overview' && asked !== 'Jobs') overview().then(() => { if (token) drawNav(); }, () => {});
   } catch (err) {
     if (mine !== turn) return;
-    if (err.status === 401) signOut();
-    else if (err.status === 403 && token && me().aal !== 'aal2') secondFactor().catch(signOut);
+    if (err.status === 401) failed(err);
+    else if (err.status === 403 && token && me().aal !== 'aal2') secondFactor().catch(failedDoor);
     else if (err.status === 403 && token) notAdmin();
-    else show('error', h1('Couldn’t load'), note(err.message), button('Try again', render, 'main'));
+    else show('error', h1('Couldn’t load ' + asked), note(err.message), button('Try again', render, 'main'));
   }
 }
 
 const brand = () => el('p', { className: 'brand', textContent: 'Percolate' });
-function form(title, text, fields, label, submit, extra) {
+function form(title, text, fields, label, submit, extra, leave) {
   const problem = el('p', { className: 'bad', role: 'alert' });
   const inputs = fields.map(f => el('input', { type: f.type || 'text', inputMode: f.mode || '', autocomplete: f.auto || 'off', required: true }));
   const go = el('button', { className: 'btn main', textContent: label });
-  const f = el('form', {}, h1(title), note(text), extra, fields.map((x, i) => field(x.label, inputs[i])), go, problem);
+  const f = el('form', { noValidate: true }, h1(title), note(text), extra, fields.map((x, i) => field(x.label, inputs[i])), problem, go, leave);
   f.onsubmit = async e => {
     e.preventDefault();
+    const wrong = inputs.find(i => !i.value.trim() || !i.checkValidity());
+    if (wrong) {
+      problem.textContent = wrong.type === 'email' ? 'Write a whole email address, like name@example.com.' : 'Type the code first.';
+      return wrong.focus();
+    }
     go.disabled = true;
     problem.textContent = '';
     try { await submit(inputs.map(i => i.value.trim())); } catch (err) { problem.textContent = err.message; }
@@ -196,21 +288,35 @@ function form(title, text, fields, label, submit, extra) {
   inputs[0].focus();
 }
 function keep(t) { token = t; sessionStorage.setItem('token', t); }
-function signOut() { turn++; counts = {}; page = 'Overview'; token = null; sessionStorage.removeItem('token'); askEmail(); }
+function signOut(why) {
+  turn++;
+  counts = {};
+  page = 'Overview';
+  token = null;
+  sessionStorage.removeItem('token');
+  if ($('ask').open) $('ask').close('');
+  askEmail(typeof why === 'string' ? why : '');
+}
+// the second step itself couldn't start
+function failedDoor(err) {
+  if (err.status === 401) return failed(err);
+  $('nav').hidden = true;
+  show('stuck', brand(), h1('Couldn’t load'), note(err.message), button('Try again', render, 'main'), button('Sign out', () => signOut()));
+}
 function notAdmin() {
   $('nav').hidden = true;
   show('not admin', brand(), h1('You’re not an admin'), note('This page is only for the people who run this server. Everything else is in the Steeped app.'),
-    button('Sign out', signOut, 'main'));
+    button('Sign out', () => signOut(), 'main'));
 }
 
-function askEmail() {
-  form('Percolate admin', 'We’ll email you a code.', [{ label: 'Email', type: 'email', auto: 'email' }], 'Send code', async ([email]) => {
+function askEmail(why) {
+  form('Percolate admin', why || 'We’ll email you a code.', [{ label: 'Email', type: 'email', auto: 'email' }], 'Send code', async ([email]) => {
     await call(server.auth_url + '/otp', { method: 'POST', body: JSON.stringify({ email, create_user: false }) }, null);
-    form('Check your email', 'Enter the code we sent.', [{ label: 'Code', auto: 'one-time-code', mode: 'numeric' }], 'Sign in', async ([code]) => {
+    form('Check your email', `Enter the code we sent to ${email}.`, [{ label: 'Code', auto: 'one-time-code', mode: 'numeric' }], 'Sign in', async ([code]) => {
       const s = await call(server.auth_url + '/verify', { method: 'POST', body: JSON.stringify({ type: 'email', email, token: code }) }, null);
       keep(s.access_token);
       await secondFactor();
-    });
+    }, null, button('Start over', () => signOut()));
   });
 }
 
@@ -226,13 +332,15 @@ async function secondFactor() {
     await render();
   };
   if (factor) {
-    form('Second step', 'Enter the code from your authenticator app.', [{ label: '6-digit code', auto: 'one-time-code', mode: 'numeric' }], 'Continue', ([c]) => verify(factor.id, c));
+    form('Second step', 'Enter the code from your authenticator app.', [{ label: '6-digit code', auto: 'one-time-code', mode: 'numeric' }], 'Continue', ([c]) => verify(factor.id, c),
+      note('Lost your authenticator? Another admin can reset it, or use a recovery code in the app.'), button('Sign out', () => signOut()));
     return;
   }
   const made = await authCall('/factors', { factor_type: 'totp', friendly_name: 'admin ' + Date.now() });
-  form('Protect your account', 'Add this key to an authenticator app, then enter the code it shows.',
+  form('Protect your account', 'Admins need a second step. Scan this with an authenticator app, or type in the key, then enter the code it shows.',
     [{ label: '6-digit code', auto: 'one-time-code', mode: 'numeric' }], 'Turn on', ([c]) => verify(made.id, c),
-    el('p', { className: 'code', textContent: made.totp.secret }));
+    [made.totp.qr_code ? el('img', { className: 'qr', alt: 'QR code for the key below', src: made.totp.qr_code.startsWith('<') ? 'data:image/svg+xml,' + encodeURIComponent(made.totp.qr_code) : made.totp.qr_code }) : null,
+      el('p', { className: 'code', textContent: made.totp.secret })], button('Sign out', () => signOut()));
 }
 
-async function queue(kind) { await api('/admin/jobs', { kind }); toast('Started'); }
+async function queue(kind) { await api('/admin/jobs', { kind }); toast('Added to the queue. It starts within a minute.'); }

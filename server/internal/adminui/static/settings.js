@@ -40,13 +40,16 @@ pages.Settings = async () => {
       row('Notices to admins', 'You get one when a job fails', button('Send me a test', async () => { await rpc('admin_test_notice'); toast('Sent; look in the app'); })),
     ]),
     h2('Plugins'), addons ? list(addons.plugins.map(p => tagged(p.approved ? 'ok' : 'warn', p.approved ? 'On' : 'Waiting', row(p.name,
-      [`${p.kind}. ${p.approved ? 'Approved' : 'Not running until you approve it'}`, `It can use the network. Fingerprint ${p.code_sha256.slice(0, 12)}`],
-      p.approved && p.kind === 'import' ? button('Run', async () => { await api(`/admin/plugins/${p.slug}/run`, {}); toast('Queued'); }) : null,
+      [`${PLUGINS[p.kind] || capital(p.kind)}. ${p.approved ? 'Approved' : 'Not running until you approve it'}`, `It can use the network. Fingerprint ${p.code_sha256.slice(0, 12)}`],
+      p.approved && p.kind === 'import' ? button('Run', async () => { await api(`/admin/plugins/${p.slug}/run`, {}); toast('Added to the queue. It starts within a minute.'); }) : null,
       // approval is for exactly the files listed, so a changed plugin asks again
-      button(p.approved ? 'Withdraw' : 'Approve', after(() => api('/admin/plugins/' + p.slug, { approved: !p.approved, code_sha256: p.code_sha256 }, 'PUT')))))),
+      p.approved ? button('Withdraw', approve(p, false)) : careful('Approve', `Let ${p.name} run?`, approve(p, true), 'It is a program that runs on your server and can use the network. Approve it only if you trust where it came from.')))),
       'No plugins in the server’s plugin folder') : list([row('No plugin folder is set up', 'Set one where the server runs to use plugins')]),
     catalogSection()];
 };
+
+const PLUGINS = { backup: 'Copies backups elsewhere', import: 'Imports books', metadata: 'Finds book details', notify: 'Sends notices' };
+const approve = (p, approved) => after(() => api('/admin/plugins/' + p.slug, { approved, code_sha256: p.code_sha256 }, 'PUT'));
 
 // plugins the host's chosen catalog offers
 function catalogSection() {
@@ -55,11 +58,11 @@ function catalogSection() {
     const { plugins } = await api('/admin/plugin-catalog').catch(e => {
       throw e.status === 501 ? new Error('No catalog is set in the server’s settings') : e;
     });
-    found.replaceChildren(list(plugins.map(p => row(`${p.name} ${p.version}`, `${p.kind}. ${p.description}`,
-      danger('Install', `Install ${p.name}? It is a program that will run on your server once you approve it.`, async () => {
+    found.replaceChildren(list(plugins.map(p => row(`${p.name} ${p.version}`, [PLUGINS[p.kind] || capital(p.kind), p.description],
+      careful('Install', `Install ${p.name}?`, async () => {
         await api('/admin/plugin-catalog/' + p.slug, {});
         toast('Installed; approve it above');
         await render();
-      }))), 'The catalog is empty'));
+      }, 'It is a program that will run on your server once you approve it.'))), 'The catalog is empty'));
   })), found];
 }

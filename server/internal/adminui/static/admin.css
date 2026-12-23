@@ -1,7 +1,7 @@
 /* espresso side rail, one column of ruled lists; the rail becomes a top strip when narrow.
    Sizes are in rem, so the browser's text size setting scales everything. */
-:root{--bg:#f6f7f5;--panel:#fff;--ink:#231b17;--soft:#62564f;--line:#dddbd5;--edge:#8b8079;--rail:#2b1f1a;--railink:#e9dfd8;--leaf:#2f6b4f;--on:#fff;--warn:#8a5008;--bad:#a82a20;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#151110;--panel:#1f1917;--ink:#efe8e3;--soft:#b5a9a1;--line:#362d29;--edge:#85776f;--rail:#0e0a09;--leaf:#8fcbaa;--on:#0f2a1d;--warn:#e5aa62;--bad:#ff9d92;color-scheme:dark}}
+:root{--bg:#f6f7f5;--panel:#fff;--ink:#231b17;--soft:#62564f;--line:#dddbd5;--edge:#8b8079;--rail:#2b1f1a;--railink:#e9dfd8;--leaf:#2f6b4f;--on:#fff;--warn:#8a5008;--bad:#a82a20;--onbad:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#151110;--panel:#1f1917;--ink:#efe8e3;--soft:#b5a9a1;--line:#362d29;--edge:#85776f;--rail:#0e0a09;--leaf:#8fcbaa;--on:#0f2a1d;--warn:#e5aa62;--bad:#ff9d92;--onbad:#3d0f0a;color-scheme:dark}}
 @media (prefers-contrast:more){:root{--soft:var(--ink);--line:var(--edge)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -36,6 +36,8 @@ h1+.list,h1+.soft+.list,h1+.soft+.tools{margin-top:1rem}
 .row{display:flex;gap:.25rem .75rem;align-items:center;flex-wrap:wrap;padding:.625rem 1rem;min-height:3.5rem;border-top:1px solid var(--line)}
 .row:first-child{border-top:0}
 .row>.text{flex:1 1 8.5rem;min-width:0;overflow-wrap:anywhere}
+
+.row select{max-width:min(100%,14rem)}
 .row b{display:block;font-weight:600}.row small{display:block}
 /* whatever wraps under the text stays at the right */
 .row>.text+*{margin-left:auto}
@@ -57,7 +59,9 @@ button.btn.name{padding:.25rem .375rem;margin-left:-.375rem;color:inherit;text-d
 button.btn:disabled{opacity:.55;cursor:default}
 button.btn.chip{font-weight:400;color:inherit;background:var(--bg);padding:.25rem .625rem}
 .chip svg{width:.7rem;height:.7rem;stroke:var(--soft);stroke-width:2;fill:none}
-.row>.btn:not(.main):not(.chip):last-child{margin-right:-.625rem}
+
+.acts{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.25rem .5rem;max-width:100%}
+.row>.btn:not(.main):not(.chip):last-child,.acts:has(>.btn:not(.main):not(.chip):last-child){margin-right:-.625rem}
 
 input,select,textarea{font:inherit;color:inherit;border-radius:.5rem;border:1px solid var(--edge);background:var(--panel);padding:.4rem .6rem;min-height:2.25rem;max-width:100%;caret-color:var(--leaf)}
 ::placeholder{color:var(--soft);opacity:1}
@@ -68,7 +72,7 @@ input[type=file]::file-selector-button{font:inherit;font-weight:600;color:var(--
 input:disabled{opacity:.6}
 textarea{width:100%;min-height:5em}
 label{display:inline-flex;gap:.4rem;align-items:center}
-.field{display:flex;flex-direction:column;align-items:stretch;gap:.25rem;margin:0 0 .75rem;max-width:35rem}
+.field{display:flex;flex-direction:column;align-items:stretch;gap:.25rem;margin:0 0 .75rem;max-width:min(35rem,100%);min-width:0}
 .field>input[type=number]{align-self:flex-start}
 .tools .field{margin:0}
 .tools{display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end;margin:.625rem 0 .75rem}
@@ -85,6 +89,22 @@ td input[type=number]{width:4.5rem}
 
 #toast{position:fixed;right:1rem;bottom:1rem;max-width:min(26rem,calc(100vw - 2rem));background:var(--ink);color:var(--bg);padding:.625rem .875rem;border-radius:.625rem;z-index:3}
 
+/* questions; a sheet at the bottom on phones */
+dialog{width:min(27rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);border:1px solid var(--line);border-radius:.75rem;padding:1.25rem;background:var(--panel);color:var(--ink);overflow:auto;transition:transform .2s cubic-bezier(.16,1,.3,1)}
+dialog::backdrop{background:rgba(20,12,8,.55)}
+dialog h2{font-size:1.15rem;line-height:1.3;margin:0 0 .4rem;text-wrap:balance;overflow-wrap:anywhere}
+dialog .field{margin-top:.75rem}
+.answers{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.5rem;margin-top:1.25rem}
+button.btn.main.danger{background:var(--bad);color:var(--onbad)}
+button.btn.main.danger:hover{background:color-mix(in srgb,var(--bad) 88%,var(--ink))}
+@starting-style{dialog[open]{transform:translateY(1rem)}}
+
+[aria-invalid=true]{border-color:var(--bad);outline-color:var(--bad)}
+.ghost i{display:block;width:55%;height:.8rem;border-radius:.4rem;background:var(--line)}
+.ghost:nth-child(2) i{width:40%}
+.qr{width:11rem;height:11rem;background:#fff;padding:.5rem;border-radius:.5rem}
+#toast{cursor:pointer}
+
 /* signed out: no rail, one narrow column */
 .door{margin:0 auto;max-width:24rem;padding-top:12vh}
 .door>*{margin-inline:0}
@@ -92,13 +112,19 @@ td input[type=number]{width:4.5rem}
 .brand{font-size:1.15rem;font-weight:700;color:var(--soft);margin:0 0 1.5rem}
 .door .btn.main{justify-content:center;min-height:3rem}
 .door input{min-height:3rem}
+.door>.btn{width:100%;margin-top:.5rem;justify-content:center}
+.door form>.bad:empty{margin:-.375rem 0}
+main:not(.door)>.btn{margin-top:.5rem}
 
 @media (max-width:40em){
   body{display:block}
   nav{width:auto;height:auto;flex-direction:row;overflow-x:auto;padding:.5rem;z-index:2;scrollbar-width:none}
   nav strong{display:none}nav .out{margin:0}
   main{padding:1.25rem 1rem 4rem}
+  th:first-child,td:first-child{min-width:min(8.5rem,42vw);max-width:42vw;white-space:normal;overflow-wrap:anywhere}
+  button.btn.name{text-align:left}
   .door{padding-top:3rem}
+  dialog{width:100%;max-width:none;margin:auto 0 0;border-width:1px 0 0;border-radius:1rem 1rem 0 0;padding-bottom:max(1.25rem,env(safe-area-inset-bottom))}
 }
-@media (pointer:coarse){button.btn,a.btn,input,select,nav button{min-height:2.75rem}input[type=checkbox],input[type=radio]{width:1.4rem;height:1.4rem;min-height:0}label{min-height:2.75rem}}
-@media (prefers-reduced-motion:reduce){main{transition:none}}
+@media (pointer:coarse){button.btn,a.btn,input,select,nav button{min-height:2.75rem}input[type=checkbox],input[type=radio]{width:1.4rem;height:1.4rem;min-height:0}label{min-height:2.75rem}.row>label:first-child{min-width:2.75rem}button.btn.name{min-width:2.75rem}}
+@media (prefers-reduced-motion:reduce){main,dialog{transition:none}}

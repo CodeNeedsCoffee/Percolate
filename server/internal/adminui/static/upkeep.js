@@ -34,7 +34,7 @@ pages.Jobs = async () => {
       row('Convert comics', `CBR files phones can’t open. Also runs nightly after ${settings.nightly_hour}:00 UTC`, button('Convert now', after(() => queue('convert')))),
     ]),
     h2('Finished'), list(finished.map(j => tagged(cancelled(j) ? 'soft' : j.status === 'failed' ? 'bad' : 'ok', cancelled(j) ? 'Cancelled' : j.status === 'failed' ? 'Failed' : 'Done',
-      row(jobName(j), [jobResult(j) || (cancelled(j) ? '' : j.error), when(j.created_at)].filter(Boolean).join(', ')))), 'No jobs yet')];
+      row(jobName(j), [jobResult(j) || (cancelled(j) || !j.error ? '' : capital(j.error)), when(j.created_at)].filter(Boolean).join(', ')))), 'No jobs yet')];
 };
 
 // ---------- the same file stored twice ----------
@@ -56,7 +56,9 @@ pages.Duplicates = async () => {
     const group = el('div', { className: 'list', role: 'radiogroup', ariaLabel: 'Copy of ' + copies[0].title + ' to keep' }, choices);
     return [h2(copies[0].title), group, tools(button('Keep the selected copy', async () => {
       const others = copies.filter(c => c.id !== keep);
-      if (!confirm(`Delete the other ${others.length === 1 ? 'copy' : 'copies'}? ${names3(others.map(c => c.owner || 'the shared catalog'))} will no longer have “${copies[0].title}”. It can be restored for 30 days.`)) return;
+      const losing = [...new Set(others.map(c => c.owner || 'the shared catalog'))].filter(o => o !== (copies.find(c => c.id === keep).owner || 'the shared catalog'));
+      if (!await ask(`Delete the other ${others.length === 1 ? 'copy' : 'copies'} of “${copies[0].title}”?`,
+        `${losing.length ? capital(names3(losing)) + ' will no longer have it. ' : ''}It can be restored for 30 days.`, others.length === 1 ? 'Delete the other copy' : 'Delete the others', 'danger')) return;
       for (const c of others) await rpc('admin_trash_book', { p_book: c.id });
       toast('Kept one copy');
       await render();
@@ -77,7 +79,8 @@ pages.Reports = async () => {
     h2('Open'), list(reports.map(r => row((kinds[r.subject_type] || r.subject_type) + (r.author ? ' by ' + r.author : ''),
       [r.content ? `“${r.content}”` : 'Already gone', `${r.reporter} says: ${r.reason}`, 'Reported ' + when(r.created_at)],
       r.subject_type === 'profile' ? button('Open members', () => go('Members'))
-        : danger('Remove it', 'Remove what was reported?', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: true }))),
+        : !r.content ? null : danger('Remove it', `Remove this ${(kinds[r.subject_type] || 'item').toLowerCase()}?`, async () => { await rpc('admin_close_report', { p_report: r.id, p_remove: true }); toast('Removed'); await render(); },
+          r.subject_type === 'book' ? 'It can be restored for 30 days.' : r.subject_type === 'plugin' ? 'It stops running until you approve it again.' : 'This can’t be undone.'),
       button('Dismiss', after(() => rpc('admin_close_report', { p_report: r.id, p_remove: false }))))), 'No open reports'),
     h2('Rating suggestions for catalog books'), list(suggestions.map(s => row(s.books.title, s.warning ? 'Warning: ' + s.warning : 'Spice level ' + s.spice,
       button('Approve', after(() => rpc('decide_suggestion', { p_id: s.id, p_approve: true }))),
@@ -131,6 +134,15 @@ pages.Updates = async () => {
 };
 
 // ---------- the machine ----------
+const DID = {
+  'admin.added': 'Made an admin', 'admin.removed': 'Took admin away', 'member.disabled': 'Disabled a member', 'member.enabled': 'Enabled a member',
+  'member.signed_out': 'Signed a member out everywhere', 'member.storage': 'Changed a storage limit', 'member.factor_reset': 'Reset two-factor',
+  'member.removed': 'Removed a member', 'member.sign_in_sent': 'Sent a sign-in email', 'device.removed': 'Removed a device', 'koreader.revoked': 'Revoked a KOReader login',
+  'book.edited': 'Edited a book', 'book.chapters': 'Changed chapters', 'book.joined': 'Joined editions', 'book.split': 'Separated an edition',
+  'book.deleted': 'Deleted a book', 'book.restored': 'Restored a book', 'names.renamed': 'Renamed an author, series or tag', 'release.added': 'Added a release',
+  'release.removed': 'Removed a release', 'report.removed': 'Removed something reported', 'report.dismissed': 'Dismissed a report',
+  'job.cancel': 'Cancelled a job', 'job.retry': 'Retried a job', 'settings.changed': 'Changed settings',
+};
 pages.Server = async () => {
   const [health, streams, logs, members, deliveries, audit] = await Promise.all([api('/admin/health'), api('/admin/streams'),
     api('/admin/logs'), rpc('admin_members'), rpc('admin_deliveries'), rpc('admin_audit')]);
@@ -145,9 +157,9 @@ pages.Server = async () => {
       `Since ${when(s.started_at)}, ${size(s.bytes)} sent, about ${rate(s)}`)), 'Nobody is streaming'),
     tools(button('Refresh', render)),
     h2('KOReader logins'), list(deliveries.koreader.map(k => row(k.username, `${k.member}, ${k.device}${k.revoked_at ? ', revoked' : ''}`,
-      k.revoked_at ? null : danger('Revoke', `Revoke ${k.username}?`, after(() => rpc('admin_revoke_koreader', { p_username: k.username }))))), 'None'),
-    h2('Kindle sends not delivered'), list(deliveries.kindle.map(k => row(k.title, `${k.member}, ${k.status}${k.error ? ': ' + k.error : ''}, ${when(k.created_at)}`)), 'None'),
+      k.revoked_at ? null : danger('Revoke', `Revoke ${k.username}?`, after(() => rpc('admin_revoke_koreader', { p_username: k.username })), 'That e-reader stops syncing until its owner makes a new login in the app.'))), 'None'),
+    h2('Kindle sends not delivered'), list(deliveries.kindle.map(k => tagged(k.status === 'failed' ? 'bad' : 'warn', k.status === 'failed' ? 'Failed' : 'Waiting', row(k.title, [k.error && capital(k.error), `${k.member}, ${when(k.created_at)}`]))), 'None'),
     h2('Recent warnings and errors'), list(logs.lines.slice(0, 50).map(l => tagged(/error/i.test(l.level) ? 'bad' : 'warn', /error/i.test(l.level) ? 'Error' : 'Warning',
-      row(l.message, when(l.at)))), 'None since the server started'),
-    h2('What admins did'), list(audit.map(a => row(`${a.action}${a.subject ? ': ' + a.subject : ''}`, `${a.actor || 'someone'}, ${when(a.at)}`)), 'Nothing yet')];
+      row(capital(l.message), capital(when(l.at))))), 'None since the server started'),
+    h2('What admins did'), list(audit.map(a => row((DID[a.action] || a.action) + (a.subject ? ': ' + a.subject : ''), `${a.actor || 'someone'}, ${when(a.at)}`)), 'Nothing yet')];
 };

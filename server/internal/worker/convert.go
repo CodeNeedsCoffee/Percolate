@@ -127,7 +127,7 @@ func (w *Worker) convertAll(ctx context.Context) (map[string]any, error) {
 	}
 	detail := map[string]any{"converted": converted, "failed": failed}
 	if len(failed) > 0 {
-		return detail, fmt.Errorf("%d files could not be converted", len(failed))
+		return detail, fmt.Errorf("files that couldn't be converted: %d", len(failed))
 	}
 	return detail, nil
 }

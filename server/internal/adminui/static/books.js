@@ -10,7 +10,6 @@ pages.Books = async () => {
   const search = input('Title, author or series', bookQuery);
   const filter = select('Show', [['', 'All books'], ['unrated', 'No age rating'], ['offered', 'Offered by members'], ['deleted', 'Deleted']], bookFilter);
   const find = () => { bookQuery = search.value.trim(); bookFilter = filter.value; bookPage = 0; picked.clear(); render(); };
-  search.onkeydown = e => { if (e.key === 'Enter') find(); };
   filter.onchange = find;
 
   const chosen = el('p', { className: 'soft', role: 'status' });
@@ -29,39 +28,40 @@ pages.Books = async () => {
       extra, button('Edit', () => editBook(b)));
   });
 
-  const age = el('input', { type: 'number', min: 0, max: 18, ariaLabel: 'Age rating' }), tags = input('Tags, separated by commas'), series = input('Series');
+  const age = optional('Age rating', '', 0, 18), tags = input('Tags, separated by commas'), series = input('Series');
   const bulk = button('Apply to selected', async () => {
     const patch = {};
     if (age.value !== '') patch.min_age = Number(age.value);
     if (tags.value.trim()) patch.tags = names(tags.value);
     if (series.value.trim()) patch.series = series.value.trim();
-    if (!picked.size || !Object.keys(patch).length) return toast('Select books and fill in something to change');
-    if (!confirm(`Change ${count(picked.size, 'book')}? Tags replace the ones they have.`)) return;
+    if (!picked.size || !Object.keys(patch).length) return toast('Tick some books and fill in something to change.', 8);
+    if (!valid(age) || !await ask(`Change ${count(picked.size, 'book')}?`, patch.tags ? 'The tags replace the ones they have.' : '', 'Change')) return;
     await rpc('admin_edit_books', { p_books: [...picked], p_patch: patch });
     picked.clear();
     toast('Saved');
     await render();
   });
 
-  return [h1('Books'), note('Every member’s books, by title, rating and owner.'), tools(search, filter, button('Search', find)), list(rows, 'No books match'),
+  return [h1('Books'), note('Every member’s books, by title, rating and owner.'), tools(field('Title, author or series', search), field('Show', filter), button('Search', find)), list(rows, 'No books match'),
     tools(bookPage > 0 ? button('Previous', () => { bookPage--; render(); }) : null,
       books.length === 50 ? button('Next', () => { bookPage++; render(); }) : null),
-    h2('Change several at once'), chosen, tools(field('Age rating', age), field('Tags', tags), field('Series', series), bulk),
+    h2('Change several at once'), chosen, tools(field('Age rating', age), field('Tags, separated by commas', tags), field('Series', series), bulk),
     h2('Upload a book'), uploader(), tidyNames(), releaseDates(releases)];
 };
 
 async function editBook(b) {
   const [warnings, chapters] = await Promise.all([rest('content_warnings?select=slug,label&order=label'), rpc('admin_chapters', { p_book: b.id })]);
   const f = {
-    title: input('Title', b.title), subtitle: input('Subtitle', b.subtitle), authors: input('Authors', b.authors.join(', ')),
-    narrators: input('Narrators', b.narrators.join(', ')), series: input('Series', b.series), sequence: input('Number in series', b.sequence),
-    tags: input('Tags', b.tags.join(', ')), language: input('Language', b.language), isbn: input('ISBN', b.isbn), asin: input('ASIN', b.asin),
-    min_age: input('Age rating', b.min_age, 'number'), spice: input('Spice 0 to 5', b.spice, 'number'),
+    title: needed(input('Title', b.title)), subtitle: input('Subtitle', b.subtitle), authors: input('Authors, separated by commas', b.authors.join(', ')),
+    narrators: input('Narrators, separated by commas', b.narrators.join(', ')), series: input('Series', b.series), sequence: input('Number in series', b.sequence),
+    tags: input('Tags, separated by commas', b.tags.join(', ')), language: input('Language', b.language), isbn: input('ISBN', b.isbn), asin: input('ASIN', b.asin),
+    min_age: optional('Age rating, 0 to 18', b.min_age, 0, 18), spice: optional('Spice, 0 to 5', b.spice, 0, 5),
     audience: select('Audience', AUDIENCES, b.audience || ''),
     description: el('textarea', { value: b.description || '', ariaLabel: 'Description' }),
   };
   const boxes = warnings.map(w => ({ slug: w.slug, ...check(w.label, b.warnings.includes(w.slug)) }));
   const save = button('Save', async () => {
+    if (!valid(...Object.values(f))) return;
     const patch = {
       title: f.title.value.trim(), subtitle: f.subtitle.value.trim(), description: f.description.value.trim(), language: f.language.value.trim(),
       authors: names(f.authors.value), narrators: names(f.narrators.value), series: f.series.value.trim(), sequence: number(f.sequence.value),
@@ -77,17 +77,18 @@ async function editBook(b) {
   const saveChapters = button('Save chapters', async () => {
     const parsed = marks.value.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
       const m = line.match(/^(\d+):(\d\d):(\d\d)\s+(.+)$/);
-      if (!m) throw new Error('Write each chapter as 0:00:00 Title');
+      if (!m) throw new Error(`Write each chapter as 0:00:00 Title. This line isn’t: ${line.slice(0, 60)}`);
       return { start_ms: ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000, title: m[4] };
     });
     await rpc('admin_set_chapters', { p_book: b.id, p_chapters: parsed });
     toast('Saved');
   });
 
-  const other = input('Title of the other edition'), found = el('div');
+  const other = needed(input('Title of the other edition')), found = el('div');
   const join = button('Find', async () => {
+    if (!valid(other)) return;
     const books = (await rpc('admin_books', { p_query: other.value.trim() })).filter(x => x.id !== b.id && x.work_id !== b.work_id);
-    found.replaceChildren(list(books.slice(0, 8).map(x => row(x.title, x.owner || 'shared catalog', button('Same story', async () => {
+    found.replaceChildren(first8(books), list(books.slice(0, 8).map(x => row(x.title, x.owner || 'shared catalog', button('Same story', async () => {
       await rpc('admin_join_editions', { p_book: b.id, p_other: x.id });
       toast('Joined');
     }))), 'No other books match'));
@@ -97,60 +98,80 @@ async function editBook(b) {
     Object.entries(f).map(([k, control]) => field(control.ariaLabel, control)),
     h2('Content warnings'), el('div', { className: 'checks' }, boxes.map(x => x.label)), tools(save),
     h2('Chapters'), note('One per line: hours:minutes:seconds, then the title.'), marks, tools(saveChapters),
-    h2('Editions'), note('Editions of one story share reviews and progress.'), tools(other, join,
+    h2('Editions'), note('Editions of one story share reviews and progress.'), tools(field('Title of the other edition', other), join,
       button('Separate from other editions', async () => { await rpc('admin_split_edition', { p_book: b.id }); toast('Separated'); })), found,
     h2(b.deleted_at ? 'Deleted' : 'Delete'), tools(b.deleted_at
       ? button('Restore', async () => { await rpc('admin_trash_book', { p_book: b.id, p_restore: true }); toast('Restored'); render(); })
-      : danger('Delete book', `Delete “${b.title}”? It can be restored for 30 days.`, async () => { await rpc('admin_trash_book', { p_book: b.id }); render(); })));
+      : danger('Delete book', `Delete “${b.title}”?`, async () => { await rpc('admin_trash_book', { p_book: b.id }); toast('Deleted'); render(); }, 'It can be restored for 30 days, from Books, Deleted.')));
 }
 
 function tidyNames() {
-  const kind = select('Kind of name', [['people', 'Authors and narrators'], ['series', 'Series'], ['tags', 'Tags']], 'people');
-  const match = input('Filter'), found = el('div');
+  const kind = select('Kind', [['people', 'Authors and narrators'], ['series', 'Series'], ['tags', 'Tags']], 'people');
+  const match = input('Name contains'), found = el('div');
   const showNames = async () => {
     const all = (await rpc('admin_names', { p_kind: kind.value })).filter(n => n.name.toLowerCase().includes(match.value.trim().toLowerCase()));
-    found.replaceChildren(list(all.slice(0, 40).map(n => row(n.name, count(n.books, 'book'), button('Rename', async () => {
-      const to = prompt('New name. Using another’s name merges the two.', n.name);
-      if (!to) return;
+    found.replaceChildren(all.length > 40 ? note(`The first 40 of ${all.length}. Fill in part of a name to see others.`) : '', list(all.slice(0, 40).map(n => row(n.name, count(n.books, 'book'), button('Rename', async () => {
+      const to = await ask(`Rename “${n.name}”?`, 'Using a name that’s already there merges the two.', 'Rename', '', needed(input('New name', n.name)));
+      if (!to || to === n.name) return;
       await rpc('admin_rename', { p_kind: kind.value, p_id: n.id, p_name: to });
+      toast('Renamed');
       await showNames();
     }))), 'Nothing matches'));
   };
-  return [h2('Tidy names'), note('Fix a spelling, or merge two spellings of one name.'), tools(kind, match, button('Show', showNames)), found];
+  return [h2('Tidy names'), note('Fix a spelling, or merge two spellings of one name.'), tools(field('Kind', kind), field('Name contains', match), button('Show', showNames)), found];
 }
 
 function releaseDates(releases) {
-  const title = input('Title'), series = input('Series'), author = input('Author'), date = input('Release date', '', 'date');
+  const title = needed(input('Title')), series = input('Series'), author = input('Author'), date = input('Release date', '', 'date');
   const format = select('Format', [['audiobook', 'Audiobook'], ['ebook', 'Ebook'], ['print', 'Print'], ['comic', 'Comic']], 'audiobook');
-  const add = button('Add release', after(() => rpc('admin_save_release', { p_title: title.value.trim(), p_format: format.value,
-    p_date: date.value || null, p_series: series.value, p_author: author.value })));
-  return [h2('Release dates'), list(releases.map(r => row(r.title, [r.format, r.release_date || 'no date yet', r.series, r.author].filter(Boolean).join(', '),
-    r.source === 'manual' ? button('Remove', after(() => rpc('admin_delete_release', { p_release: r.id }))) : null)), 'No releases yet'),
-  tools(title, format, date, series, author, add)];
+  const add = button('Add release', async () => {
+    if (!valid(title, date)) return;
+    await rpc('admin_save_release', { p_title: title.value.trim(), p_format: format.value,
+    p_date: date.value || null, p_series: series.value.trim(), p_author: author.value.trim() });
+    toast('Added');
+    await render();
+  });
+  return [h2('Release dates'), list(releases.map(r => row(r.title, [capital(r.format), r.release_date ? day(r.release_date) : 'no date yet', r.series, r.author].filter(Boolean).join(', '),
+    r.source === 'manual' ? danger('Remove', `Remove the release of “${r.title}”?`, async () => { await rpc('admin_delete_release', { p_release: r.id }); toast('Removed'); await render(); }) : null)), 'No releases yet'),
+  tools(...[title, format, date, series, author].map(c => field(c.ariaLabel, c)), add)];
 }
 
+let uploading = false;
+addEventListener('beforeunload', e => { if (uploading) e.preventDefault(); });
 function uploader() {
   const files = el('input', { type: 'file', multiple: true, accept: '.m4b,.m4a,.mp3,.flac,.epub,.pdf,.cbz,.cbr', ariaLabel: 'Files of one book' });
   const title = input('Title (optional)');
-  const status = el('p', { role: 'status' });
+  const status = el('p', { role: 'status' }), bar = el('progress', { max: 100, value: 0, hidden: true, ariaLabel: 'Upload' });
+  const say = (text, kind = '') => { status.className = kind; status.textContent = text; };
   const start = button('Upload as one book', async () => {
     // parts play in name order, so 2 comes before 10
     const chosen = [...files.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    if (!chosen.length) return;
+    if (!chosen.length) return say('Choose the files first.', 'bad');
+    const total = chosen.reduce((n, f) => n + f.size, 0);
+    let sent = 0;
+    uploading = true;
+    bar.hidden = false;
     try {
       let book = '';
       for (const [i, file] of chosen.entries()) {
-        const made = await upload(file, { title: title.value.trim(), book_id: book },
-          percent => { status.textContent = `${file.name}: ${percent}% (${i + 1} of ${chosen.length})`; });
+        const made = await upload(file, { title: title.value.trim(), book_id: book }, at => {
+          bar.value = total ? 100 * (sent + at) / total : 0;
+          say(`Uploading ${file.name}${chosen.length > 1 ? `, ${i + 1} of ${chosen.length}` : ''}`);
+        });
+        sent += file.size;
         book = book || made;
       }
-      status.textContent = 'Added. Members see it once you share your books with them.';
+      say('Added. Members see it once you share your books with them.', 'ok');
       files.value = title.value = '';
+      if (!status.isConnected) toast('The upload finished');
     } catch (err) {
-      status.textContent = err.message;
+      say(err.message, 'bad');
+      if (!status.isConnected) toast('The upload stopped. ' + err.message, 8);
     }
+    uploading = false;
+    bar.hidden = true;
   }, 'main');
-  return el('div', {}, note('Choose every file of one book. Keep this page open while it uploads.'), tools(files, title, start), status);
+  return el('div', {}, note('Choose every file of one book. Keep this tab open while it uploads.'), tools(field('Files', files), field('Title (optional)', title), start), bar, status);
 }
 
 // sends one file in pieces and returns the id of the book it ended up in
@@ -158,13 +179,13 @@ async function upload(file, about, progress) {
   const { id } = await api('/uploads', { name: file.name, size: file.size, ...about });
   const piece = 8 * 1024 * 1024;
   for (let at = 0; ; at += piece) {
-    progress(Math.round(100 * at / file.size));
-    const res = await fetch('/api/v1/uploads/' + id, {
+    progress(at);
+    const res = await reach('/api/v1/uploads/' + id, {
       method: 'PATCH', body: file.slice(at, at + piece),
       headers: { Authorization: 'Bearer ' + token, 'Upload-Offset': String(at) },
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || 'upload failed');
+    if (!res.ok) throw new Error(explain(res.status, body));
     if (res.status === 201) return body.book_id;
   }
 }
