@@ -244,7 +244,7 @@ func TestConvertOnDemand(t *testing.T) {
 	w.json("POST", "/api/v1/files/"+file+"/convert", owner, nil, 200)
 
 	features := w.json("GET", "/api/v1/features", owner, nil, 200)
-	if features["push"] != false || features["kindle"].(map[string]any)["available"] != false {
+	if features["invite_page"] != true || features["push"] != false || features["kindle"].(map[string]any)["available"] != false {
 		t.Fatalf("%v", features)
 	}
 }

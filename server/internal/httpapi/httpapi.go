@@ -17,6 +17,7 @@ import (
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/adminui"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/invitepage"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/streams"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/worker"
@@ -73,6 +74,7 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 			"auth_url":          c.AuthURL,
 		})
 	})
+	invitepage.Register(mux)
 	if s != nil {
 		mux.HandleFunc("POST /api/v1/invites/redeem", a.signedIn(a.redeemInvite))
 		mux.HandleFunc("GET /api/v1/books/{id}/files", a.signedIn(a.bookFiles))

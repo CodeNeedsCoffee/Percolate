@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
@@ -30,5 +31,19 @@ func TestPublicRoutes(t *testing.T) {
 	}
 	if code, _ := get(t, "/api/v1/nothing"); code != 404 {
 		t.Fatalf("unknown route: %d", code)
+	}
+}
+
+func TestInvitePage(t *testing.T) {
+	h := New(config.Config{}, nil, nil, nil, nil)
+	for path, want := range map[string]string{"/invite": "Open in Steeped", "/invite.js": "steeped://app/percolate?server=", "/invite.css": ".button"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		if !strings.HasPrefix(rec.Header().Get("Content-Security-Policy"), "default-src 'self'") {
+			t.Fatalf("%s: no content policy", path)
+		}
 	}
 }

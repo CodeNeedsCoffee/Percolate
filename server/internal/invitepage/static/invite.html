@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your invite</title>
+<link rel="stylesheet" href="invite.css">
+</head>
+<body>
+<main>
+<h1>You're invited</h1>
+<p id="intro">Open this invite in the Steeped app on your phone.</p>
+<p><a id="open" class="button" hidden>Open in Steeped</a></p>
+<div id="manual" hidden>
+<p>If the button does nothing, add a Percolate server in Steeped and type these in.</p>
+<dl>
+<dt>Server address</dt>
+<dd id="server"></dd>
+<dt>Invite code</dt>
+<dd id="code"></dd>
+</dl>
+</div>
+<p id="missing" hidden>This link has no invite code. Ask for the whole link again.</p>
+<noscript><p>Turn on JavaScript to see your invite, or use the server address and code in the message you were sent.</p></noscript>
+</main>
+<script src="invite.js"></script>
+</body>
+</html>

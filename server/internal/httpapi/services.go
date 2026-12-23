@@ -60,6 +60,8 @@ func (a *api) features(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 		"koreader": map[string]string{"server_path": koreaderPath},
 		"lookup":   a.services.books != nil,
 		"convert":  a.services.worker != nil,
+		// invite messages can link to <server>/invite#CODE
+		"invite_page": true,
 	})
 }
 
