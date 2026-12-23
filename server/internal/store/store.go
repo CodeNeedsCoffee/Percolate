@@ -305,8 +305,7 @@ func (s *Store) Overview(ctx context.Context, u auth.User) (map[string]any, erro
 	var raw []byte
 	err := s.pool.QueryRow(ctx, `select jsonb_build_object(
 		'failed_jobs', (select count(*) from public.jobs where status = 'failed' and error is distinct from 'cancelled' and created_at > now() - interval '7 days'),
-		'duplicates', (select count(*) from (select 1 from public.media_files m join public.books b on b.id = m.book_id
-			where m.sha256 is not null and b.deleted_at is null group by m.sha256 having count(distinct m.storage_key) > 1) d),
+		'duplicates', (select count(*) from private.duplicate_sets()),
 		'open_reports', (select count(*) from public.reports where resolved_at is null),
 		'books', (select count(*) from public.books where deleted_at is null),
 		'members', (select count(*) from public.profiles),

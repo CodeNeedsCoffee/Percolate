@@ -50,16 +50,9 @@ pages.Jobs = async () => {
 
 // ---------- the same file stored twice ----------
 pages.Duplicates = async () => {
-  // a book in many parts comes back once for every part, so sets of the same books are joined up
-  const sets = new Map();
-  for (const copies of await rpc('admin_duplicates')) {
-    const key = copies.map(c => c.id).sort().join();
-    const set = sets.get(key) || sets.set(key, copies.map(c => ({ ...c, size_bytes: 0 }))).get(key);
-    for (const c of copies) set.find(x => x.id === c.id).size_bytes += c.size_bytes;
-  }
+  const [sets, shared] = await Promise.all([rpc('admin_duplicates'), rpc('admin_shared_files')]);
   const folder = path => path.split('/').slice(0, -1).join('/') || path;
-  const parts = [...sets.values()].map((copies, n) => {
-    if (copies.length < 2) return [h2(copies[0].title), list([row('Stored twice inside one book', folder(copies[0].path))])];
+  const parts = sets.map((copies, n) => {
     let keep = copies[0].id;
     const choices = copies.map(c => el('label', { className: 'row' },
       el('input', { type: 'radio', name: 'copy' + n, checked: c.id === keep, onchange: () => { keep = c.id; } }),
@@ -75,8 +68,11 @@ pages.Duplicates = async () => {
       await render();
     }, n ? '' : 'main'))];
   });
-  return [h1('Duplicates'), note('Same content, stored twice. Keep one copy; the others go to Deleted under Books for 30 days.'),
-    parts.length ? parts : list([row('No file is stored twice')])];
+  const mixed = shared.length ? [h2('Files in common'),
+    note('These have some files that are the same, but they aren’t copies of each other. A book may hold the wrong ones, so listen before changing anything.'),
+    list(shared.map(s => row(names3(s.books), s.books.length > 1 ? `${count(s.files, 'file is', 'files are')} in both` : `${count(s.files, 'file is', 'files are')} in it twice`)))] : null;
+  return [h1('Duplicates'), note('Books whose files all match. Keep one copy; the others go to Deleted under Books for 30 days.'),
+    parts.length ? parts : list([row('No book is stored twice')]), mixed];
 };
 
 // ---------- reports ----------

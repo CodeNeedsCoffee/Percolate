@@ -22,7 +22,7 @@ pages.Overview = async () => {
   else if (Date.now() - new Date(last.at) > 48 * 3600e3) attention.push(tagged('bad', 'Late', row('The last backup is old', 'Made ' + when(last.at), open('Backups'))));
   if (missing) attention.push(tagged('bad', 'Missing', row(count(missing, 'book has', 'books have') + ' missing files', 'Not found in the last scan', open('Jobs'))));
   if (o.failed_jobs) attention.push(tagged('bad', 'Failed', row(count(o.failed_jobs, 'job') + ' failed', 'In the last week', open('Jobs'))));
-  if (o.duplicates) attention.push(tagged('warn', 'Choose', row(count(o.duplicates, 'file is', 'files are') + ' stored twice', 'Pick which copy to keep', open('Duplicates'))));
+  if (o.duplicates) attention.push(tagged('warn', 'Choose', row(count(o.duplicates, 'book is', 'books are') + ' stored twice', 'Pick which copy to keep', open('Duplicates'))));
   if (o.open_reports) attention.push(tagged('warn', 'Review', row(count(o.open_reports, 'open report'), 'Waiting for you', open('Reports'))));
   if (newer) attention.push(tagged('warn', 'Update', row('A new version is ready', `Version ${newer}`, open('Updates'))));
 

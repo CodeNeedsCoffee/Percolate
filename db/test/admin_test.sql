@@ -85,7 +85,25 @@ select admin_test_notice();
 select pg_temp.check((select count(*) from notifications where event = 'admin.test') = 1, 'a test notice arrives');
 select admin_save_release('Next one', 'audiobook', '2031-01-01', 'Stripes', 'Ann Writer');
 select pg_temp.check(admin_releases() @> '[{"series":"Stripes"}]', 'a release can be added by hand');
-select admin_duplicates(), admin_deliveries(), admin_invites(), admin_settings();
+select admin_deliveries(), admin_invites(), admin_settings();
+reset role;
+-- duplicates: e and f are copies; g shares one file with them; h has no checksum yet
+insert into books (id, title) select ('20000000-0000-0000-0002-0000000000d'||x)::uuid, 'Copy '||x from unnest(array['1','2','3','4']) x;
+insert into media_files (book_id, kind, ordinal, storage_key, mime_type, size_bytes, sha256)
+select ('20000000-0000-0000-0002-0000000000d'||b)::uuid, 'audio', n, 'd/'||b||'/'||n, 'audio/mp4', 1, sha256(convert_to(s, 'utf8'))
+  from (values ('1',0,'one'), ('1',1,'two'), ('2',0,'one'), ('2',1,'two'), ('3',0,'one'), ('3',1,'other')) t(b, n, s);
+insert into media_files (book_id, kind, storage_key, mime_type, size_bytes) values
+ ('20000000-0000-0000-0002-0000000000d4','audio','d/4/0','audio/mp4',1);
+set role authenticated;
+select pg_temp.check(jsonb_array_length(admin_duplicates()) = 1
+  and admin_duplicates() -> 0 @> '[{"title":"Copy 1"},{"title":"Copy 2"}]'
+  and jsonb_array_length(admin_duplicates() -> 0) = 2, 'only books whose files all match are duplicates');
+select pg_temp.check(admin_shared_files() @> '[{"files":1,"books":["Copy 1","Copy 3"]},{"files":1,"books":["Copy 2","Copy 3"]}]'
+  and not exists (select 1 from jsonb_array_elements(admin_shared_files()) f where f -> 'books' = '["Copy 1","Copy 2"]'),
+  'a shared file is reported, not offered for deletion');
+reset role;
+delete from books where id::text like '20000000-0000-0000-0002-0000000000d_';
+set role authenticated;
 select admin_set_storage(pg_temp.uid('b'), 1000);
 select admin_set_storage(pg_temp.uid('b'), null);
 select admin_split_edition('20000000-0000-0000-0002-00000000000b');
