@@ -138,3 +138,25 @@ select pg_temp.check((select profile_card(pg_temp.uid('b')) is null), 'a strange
 update profiles set bio = 'Hacked' where id = pg_temp.uid('b');
 reset role;
 select pg_temp.check((select bio = 'Hello' from profiles where id = pg_temp.uid('b')), 'only I write my bio');
+
+-- ---------- the Read shelf (054) ----------
+insert into books (id, owner_id, title) values ('00000000-0000-0000-0000-0000000000f4', pg_temp.uid('b'), 'Done with');
+insert into book_grants (user_id, book_id) values (pg_temp.uid('c'), '00000000-0000-0000-0000-0000000000f4');
+insert into progress (user_id, book_id, medium, percent, recorded_at, finished_at)
+  values (pg_temp.uid('b'), '00000000-0000-0000-0000-0000000000f4', 'ebook', 100, now(), now());
+set role authenticated;
+select pg_temp.login('b');
+select pg_temp.check((select count(*) >= 1 from finished_books(pg_temp.uid('b'))), 'I see what I finished');
+select pg_temp.login('c');
+select pg_temp.check((select count(*) = 0 from finished_books(pg_temp.uid('b'))), 'the Read shelf starts private');
+select pg_temp.login('b');
+update privacy_settings set read_scope = 'friends' where user_id = pg_temp.uid('b');
+select pg_temp.login('c');
+select pg_temp.check((select count(*) = 1 from finished_books(pg_temp.uid('b'))
+  where book_id = '00000000-0000-0000-0000-0000000000f4'), 'a friend sees a shared Read shelf');
+select pg_temp.login('d');
+select pg_temp.check((select count(*) = 0 from finished_books(pg_temp.uid('b'))), 'a stranger does not');
+insert into playlists (user_id, name, kind, scope) values (pg_temp.uid('d'), 'To be read', 'tbr', 'friends');
+select pg_temp.check((select scope = 'friends' from playlists where user_id = pg_temp.uid('d') and kind = 'tbr'),
+  'a to-be-read list can be shared before anything is on it');
+reset role;
