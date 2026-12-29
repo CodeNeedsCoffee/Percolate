@@ -45,7 +45,7 @@ type Item struct {
 }
 
 var (
-	audioExt = map[string]bool{".mp3": true, ".m4a": true, ".m4b": true, ".flac": true}
+	audioExt = map[string]bool{".mp3": true, ".m4a": true, ".m4b": true, ".mp4": true, ".flac": true}
 	// preference order when a folder holds several formats of one book
 	ebookRank = map[string]int{".epub": 0, ".cbz": 1, ".cbr": 2, ".pdf": 3, ".azw3": 4, ".mobi": 5}
 	discDir   = regexp.MustCompile(`(?i)^(cd|dis[ck]|part)[ _-]*\d+$`)

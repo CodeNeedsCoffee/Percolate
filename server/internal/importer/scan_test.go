@@ -16,6 +16,7 @@ func TestScan(t *testing.T) {
 		"Audio/Bo/Discs/CD 1/a.m4a":             file("a"),
 		"Audio/Bo/Discs/CD 2/b.m4a":             file("b"),
 		"Audio/loose.m4b":                       file("l"),
+		"Audio/Di/Video Named/v.mp4":            file("v"),
 		"Books/Cy/Title/t.pdf":                  file("p"),
 		"Books/Cy/Title/t.epub":                 file("e"),
 		"Books/Cy/Title/t.mobi":                 file("m"),
@@ -30,7 +31,10 @@ func TestScan(t *testing.T) {
 	for _, it := range items {
 		by[it.Details.Title] = it
 	}
-	if len(items) != 4 {
+	if d := by["Video Named"]; len(d.Audio) != 1 {
+		t.Fatalf("an mp4 is audio: %+v", d)
+	}
+	if len(items) != 5 {
 		t.Fatalf("found %d: %v", len(items), by)
 	}
 	one := by["Book One"]

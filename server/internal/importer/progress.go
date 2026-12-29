@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -76,120 +78,151 @@ type ProgressReport struct {
 	Bookmarks, BookmarksFound, Sessions, SessionsFound int
 	Collections, CollectionBooks, Written              int
 	UnmatchedUsers                                     []string
+	Failed                                             []string // people not moved, with why
 }
 
 type target struct{ audio, ebook string }
 
+type absUser struct{ ID, Username string }
+
 // Progress copies listening progress, bookmarks, history and collections. names maps an
 // Audiobookshelf username to a Percolate one where they differ; owner receives the collections.
-// With dryRun nothing is kept. Running it again only moves progress forward.
+// Each person is saved on their own, so one who fails doesn't hold back the rest; they are
+// listed in Failed. With dryRun nothing is kept. Running it again only moves progress forward.
 func Progress(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string, names map[string]string, dryRun bool) (rep ProgressReport, err error) {
 	books, collections, err := matchItems(ctx, db, abs, owner)
 	if err != nil {
 		return rep, err
 	}
 	var users struct {
-		Users []struct{ ID, Username string } `json:"users"`
+		Users []absUser `json:"users"`
 	}
 	if err := abs.get(ctx, "/api/users", &users); err != nil {
 		return rep, err
 	}
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return rep, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	for _, u := range users.Users {
-		rep.Users++
-		var full struct {
-			Progress  []absProgress `json:"mediaProgress"`
-			Bookmarks []absBookmark `json:"bookmarks"`
-		}
-		if err := abs.get(ctx, "/api/users/"+url.PathEscape(u.ID), &full); err != nil {
-			return rep, err
-		}
 		name := names[u.Username]
 		if name == "" {
 			name = strings.ToLower(u.Username)
 		}
-		var user string
-		err := tx.QueryRow(ctx, `select id::text from public.profiles where username = $1`, name).Scan(&user)
-		if errors.Is(err, pgx.ErrNoRows) {
-			rep.UnmatchedUsers = append(rep.UnmatchedUsers, u.Username)
-		} else if err != nil {
-			return rep, err
-		} else {
-			rep.UsersMatched++
+		before := rep
+		err := moveUser(ctx, db, abs, u, name, books, dryRun, &rep)
+		if ctx.Err() != nil {
+			return rep, ctx.Err()
 		}
-		for _, p := range full.Progress {
-			if p.EpisodeID != nil && *p.EpisodeID != "" {
-				continue // podcasts are not part of the first version
-			}
-			rep.Progress++
-			t, ok := books[p.ItemID]
-			if !ok {
-				continue
-			}
-			rep.ProgressFound++
-			if user != "" {
-				n, err := writeProgress(ctx, tx, user, t, p)
-				if err != nil {
-					return rep, err
-				}
-				rep.Written += n
-			}
+		if err != nil {
+			rep = before // none of theirs was kept
+			rep.Failed = append(rep.Failed, fmt.Sprintf("%s: %v", u.Username, err))
 		}
-		for _, b := range full.Bookmarks {
-			rep.Bookmarks++
-			t, ok := books[b.ItemID]
+		rep.Users++
+	}
+	return rep, moveCollections(ctx, db, owner, collections, books, dryRun, &rep)
+}
+
+// moveUser reads one person from Audiobookshelf, then writes all of theirs in one go.
+func moveUser(ctx context.Context, db *pgxpool.Pool, abs ABS, u absUser, name string, books map[string]target, dryRun bool, rep *ProgressReport) error {
+	var full struct {
+		Progress  []absProgress `json:"mediaProgress"`
+		Bookmarks []absBookmark `json:"bookmarks"`
+	}
+	if err := abs.get(ctx, "/api/users/"+url.PathEscape(u.ID), &full); err != nil {
+		return err
+	}
+	var user string
+	err := db.QueryRow(ctx, `select id::text from public.profiles where username = $1`, name).Scan(&user)
+	if errors.Is(err, pgx.ErrNoRows) {
+		rep.UnmatchedUsers = append(rep.UnmatchedUsers, u.Username)
+	} else if err != nil {
+		return err
+	} else {
+		rep.UsersMatched++
+	}
+	batch := &pgx.Batch{}
+	written := 0
+	queue := func(sql string, args ...any) {
+		batch.Queue(sql, args...).Exec(func(tag pgconn.CommandTag) error {
+			written += int(tag.RowsAffected())
+			return nil
+		})
+	}
+	for _, p := range full.Progress {
+		if p.EpisodeID != nil && *p.EpisodeID != "" {
+			continue // podcasts are not part of the first version
+		}
+		rep.Progress++
+		t, ok := books[p.ItemID]
+		if !ok {
+			continue
+		}
+		rep.ProgressFound++
+		if user != "" {
+			queueProgress(queue, user, t, p)
+		}
+	}
+	for _, b := range full.Bookmarks {
+		rep.Bookmarks++
+		t, ok := books[b.ItemID]
+		if !ok || t.audio == "" {
+			continue
+		}
+		rep.BookmarksFound++
+		if user != "" {
+			queue(`insert into public.bookmarks (user_id, book_id, position_ms, note)
+				select $1, $2, $3, $4 where not exists (select 1 from public.bookmarks
+				  where user_id = $1 and book_id = $2 and position_ms = $3)`, user, t.audio, int64(b.Time*1000), b.Title)
+		}
+	}
+	for page := 0; ; page++ {
+		var s struct {
+			Pages    int          `json:"numPages"`
+			Sessions []absSession `json:"sessions"`
+		}
+		if err := abs.get(ctx, fmt.Sprintf("/api/users/%s/listening-sessions?itemsPerPage=200&page=%d", url.PathEscape(u.ID), page), &s); err != nil {
+			return err
+		}
+		for _, x := range s.Sessions {
+			rep.Sessions++
+			t, ok := books[x.ItemID]
 			if !ok || t.audio == "" {
 				continue
 			}
-			rep.BookmarksFound++
-			if user == "" {
+			rep.SessionsFound++
+			ms := int64(x.Listened * 1000)
+			if user == "" || ms <= 0 || ms > 86_400_000 {
 				continue
 			}
-			tag, err := tx.Exec(ctx, `insert into public.bookmarks (user_id, book_id, position_ms, note)
-				select $1, $2, $3, $4 where not exists (select 1 from public.bookmarks
-				  where user_id = $1 and book_id = $2 and position_ms = $3)`, user, t.audio, int64(b.Time*1000), b.Title)
-			if err != nil {
-				return rep, err
-			}
-			rep.Written += int(tag.RowsAffected())
+			queue(`insert into public.listening_sessions (id, user_id, book_id, started_at, listened_ms)
+				values ($1, $2, $3, $4, $5) on conflict (id) do nothing`, sessionID(x.ID), user, t.audio, time.UnixMilli(x.StartedAt), ms)
 		}
-		for page := 0; ; page++ {
-			var s struct {
-				Pages    int          `json:"numPages"`
-				Sessions []absSession `json:"sessions"`
-			}
-			if err := abs.get(ctx, fmt.Sprintf("/api/users/%s/listening-sessions?itemsPerPage=200&page=%d", url.PathEscape(u.ID), page), &s); err != nil {
-				return rep, err
-			}
-			for _, x := range s.Sessions {
-				rep.Sessions++
-				t, ok := books[x.ItemID]
-				if !ok || t.audio == "" {
-					continue
-				}
-				rep.SessionsFound++
-				ms := int64(x.Listened * 1000)
-				if user == "" || ms <= 0 || ms > 86_400_000 {
-					continue
-				}
-				tag, err := tx.Exec(ctx, `insert into public.listening_sessions (id, user_id, book_id, started_at, listened_ms)
-					values ($1, $2, $3, $4, $5) on conflict (id) do nothing`, sessionID(x.ID), user, t.audio, time.UnixMilli(x.StartedAt), ms)
-				if err != nil {
-					return rep, err
-				}
-				rep.Written += int(tag.RowsAffected())
-			}
-			if page+1 >= s.Pages {
-				break
-			}
+		if page+1 >= s.Pages {
+			break
 		}
 	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return err
+	}
+	rep.Written += written
+	if dryRun {
+		return nil // the deferred rollback discards everything
+	}
+	return tx.Commit(ctx)
+}
 
+// moveCollections gives the owner the server's collections.
+func moveCollections(ctx context.Context, db *pgxpool.Pool, owner string, collections map[string][]string, books map[string]target, dryRun bool, rep *ProgressReport) error {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	for name, ids := range collections {
 		var list string
 		// a playlist called "To be read" becomes the person's list of that name
@@ -204,7 +237,7 @@ func Progress(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string, name
 				owner, name, kind).Scan(&list)
 		}
 		if err != nil {
-			return rep, err
+			return err
 		}
 		rep.Collections++
 		for i, id := range ids {
@@ -217,15 +250,15 @@ func Progress(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string, name
 				book = t.ebook
 			}
 			if _, err := tx.Exec(ctx, `insert into public.playlist_items values ($1, $2, $3) on conflict do nothing`, list, book, i); err != nil {
-				return rep, err
+				return err
 			}
 			rep.CollectionBooks++
 		}
 	}
 	if dryRun {
-		return rep, nil // the deferred rollback discards everything
+		return nil
 	}
-	return rep, tx.Commit(ctx)
+	return tx.Commit(ctx)
 }
 
 // sessionID keeps Audiobookshelf's UUIDs and turns the other ids that players make up (such as
@@ -239,7 +272,7 @@ func sessionID(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func writeProgress(ctx context.Context, tx pgx.Tx, user string, t target, p absProgress) (int, error) {
+func queueProgress(queue func(string, ...any), user string, t target, p absProgress) {
 	at := time.UnixMilli(p.LastUpdate)
 	var finished *time.Time
 	if p.IsFinished {
@@ -249,9 +282,8 @@ func writeProgress(ctx context.Context, tx pgx.Tx, user string, t target, p absP
 		}
 		finished = &f
 	}
-	written := 0
-	put := func(book, medium string, percent float64, position *int64, locator *string) error {
-		tag, err := tx.Exec(ctx, `insert into public.progress as p
+	put := func(book, medium string, percent float64, position *int64, locator *string) {
+		queue(`insert into public.progress as p
 			(user_id, book_id, medium, position_ms, locator, percent, recorded_at, finished_at)
 			values ($1, $2, $3, $4, $5, $6, $7, $8)
 			on conflict (user_id, book_id, medium) do update set position_ms = excluded.position_ms,
@@ -259,8 +291,6 @@ func writeProgress(ctx context.Context, tx pgx.Tx, user string, t target, p absP
 			  finished_at = coalesce(p.finished_at, excluded.finished_at), updated_at = now()
 			where p.recorded_at < excluded.recorded_at`,
 			user, book, medium, position, locator, min(max(percent, 0), 100), at, finished)
-		written += int(tag.RowsAffected())
-		return err
 	}
 	if t.audio != "" && (p.CurrentTime > 0 || p.IsFinished && p.Ebook == 0) {
 		ms := int64(p.CurrentTime * 1000)
@@ -268,9 +298,7 @@ func writeProgress(ctx context.Context, tx pgx.Tx, user string, t target, p absP
 		if p.IsFinished {
 			percent = 100
 		}
-		if err := put(t.audio, "audio", percent, &ms, nil); err != nil {
-			return written, err
-		}
+		put(t.audio, "audio", percent, &ms, nil)
 	}
 	if t.ebook != "" && (p.Ebook > 0 || p.IsFinished) {
 		percent := p.Ebook * 100
@@ -281,11 +309,8 @@ func writeProgress(ctx context.Context, tx pgx.Tx, user string, t target, p absP
 		if p.EbookPlace != "" {
 			place = &p.EbookPlace
 		}
-		if err := put(t.ebook, "ebook", percent, nil, place); err != nil {
-			return written, err
-		}
+		put(t.ebook, "ebook", percent, nil, place)
 	}
-	return written, nil
 }
 
 // matchItems links Audiobookshelf item ids to imported books by their folder, and reads
@@ -311,6 +336,13 @@ func matchItems(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string) (m
 	}); err != nil {
 		return nil, nil, err
 	}
+	// imported books by each folder above them, short of the library itself
+	under := map[string][]target{}
+	for p, t := range sources {
+		for d := path.Dir(p); strings.Contains(d, "/"); d = path.Dir(d) {
+			under[d] = append(under[d], t)
+		}
+	}
 	var libs struct {
 		Libraries []struct{ ID, MediaType string } `json:"libraries"`
 	}
@@ -333,6 +365,11 @@ func matchItems(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string) (m
 			for rest := strings.Trim(it.Path, "/"); rest != ""; {
 				if t, ok := sources[rest]; ok {
 					books[it.ID] = t
+					break
+				}
+				// only where nothing else is below, so it can't be taken for another
+				if t := under[rest]; len(t) == 1 {
+					books[it.ID] = t[0]
 					break
 				}
 				_, after, found := strings.Cut(rest, "/")

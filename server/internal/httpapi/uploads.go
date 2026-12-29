@@ -24,6 +24,7 @@ const incoming = ".uploads"
 
 var fileTypes = map[string]struct{ kind, mime string }{
 	".m4b":  {"audio", "audio/mp4"},
+	".mp4":  {"audio", "audio/mp4"},
 	".m4a":  {"audio", "audio/mp4"},
 	".mp3":  {"audio", "audio/mpeg"},
 	".flac": {"audio", "audio/flac"},

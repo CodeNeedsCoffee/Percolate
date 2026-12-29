@@ -24,7 +24,7 @@ type Result struct {
 }
 
 var mimes = map[string]string{
-	".m4b": "audio/mp4", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".flac": "audio/flac",
+	".m4b": "audio/mp4", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".mp3": "audio/mpeg", ".flac": "audio/flac",
 	".epub": "application/epub+zip", ".pdf": "application/pdf", ".cbz": "application/vnd.comicbook+zip",
 	".cbr": "application/vnd.comicbook-rar", ".mobi": "application/x-mobipocket-ebook", ".azw3": "application/vnd.amazon.ebook",
 }

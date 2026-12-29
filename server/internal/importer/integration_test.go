@@ -114,8 +114,9 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := fstest.MapFS{
-		"Audio/Zed/Moved/1.mp3":  file("moved-audio"),
-		"Books/Zed/Moved/m.epub": file("moved-epub"),
+		"Audio/Zed/Moved/1.mp3": file("moved-audio"),
+		// the old server counts the folder above as the book
+		"Books/Zed/Moved/The Book/m.epub": file("moved-epub"),
 	}
 	if res, err := Run(ctx, db, src, library, owner); err != nil || res.Added != 2 {
 		t.Fatalf("%+v %v", res, err)

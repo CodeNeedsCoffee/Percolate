@@ -184,6 +184,15 @@ func runImport(args []string) error {
 			"progress", rep.Progress, "progress_with_book", rep.ProgressFound, "bookmarks", rep.Bookmarks,
 			"bookmarks_with_book", rep.BookmarksFound, "sessions", rep.Sessions, "sessions_with_book", rep.SessionsFound,
 			"collections", rep.Collections, "written", rep.Written)
+		for _, name := range rep.UnmatchedUsers {
+			slog.Warn("no Percolate account for this person", "name", name)
+		}
+		for _, why := range rep.Failed {
+			slog.Error("person not moved", "why", why)
+		}
+		if len(rep.Failed) > 0 {
+			return fmt.Errorf("%d people were not moved; run it again", len(rep.Failed))
+		}
 		return nil
 	}
 
