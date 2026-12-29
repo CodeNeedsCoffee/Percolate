@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -53,6 +54,7 @@ type absProgress struct {
 	EpisodeID   *string `json:"episodeId"`
 	Progress    float64 `json:"progress"`
 	CurrentTime float64 `json:"currentTime"`
+	Duration    float64 `json:"duration"`
 	IsFinished  bool    `json:"isFinished"`
 	EbookPlace  string  `json:"ebookLocation"`
 	Ebook       float64 `json:"ebookProgress"`
@@ -71,6 +73,7 @@ type absSession struct {
 	ItemID    string  `json:"libraryItemId"`
 	Listened  float64 `json:"timeListening"`
 	StartedAt int64   `json:"startedAt"`
+	Title     string  `json:"displayTitle"`
 }
 
 // ProgressReport counts what was found and what was written. It holds no names of books.
@@ -106,6 +109,10 @@ func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, 
 	if err := moveCovers(ctx, db, library, abs, books, dryRun, &rep); err != nil {
 		return rep, err
 	}
+	titles, err := audioTitles(ctx, db, owner)
+	if err != nil {
+		return rep, err
+	}
 	var users struct {
 		Users []absUser `json:"users"`
 	}
@@ -123,7 +130,7 @@ func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, 
 			seen[email] = true
 			var user string
 			if user, err = member(ctx, db, maker, u, names[u.Username], dryRun, &rep); err == nil {
-				err = moveUser(ctx, db, abs, u, user, books, dryRun, &rep)
+				err = moveUser(ctx, db, abs, u, user, books, titles, dryRun, &rep)
 			}
 		}
 		if ctx.Err() != nil {
@@ -141,7 +148,7 @@ func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, 
 }
 
 // moveUser reads one person from Audiobookshelf, then writes all of theirs in one go.
-func moveUser(ctx context.Context, db *pgxpool.Pool, abs ABS, u absUser, user string, books map[string]target, dryRun bool, rep *ProgressReport) error {
+func moveUser(ctx context.Context, db *pgxpool.Pool, abs ABS, u absUser, user string, books map[string]target, titles map[string]string, dryRun bool, rep *ProgressReport) error {
 	var full struct {
 		Progress  []absProgress `json:"mediaProgress"`
 		Bookmarks []absBookmark `json:"bookmarks"`
@@ -202,6 +209,11 @@ func moveUser(ctx context.Context, db *pgxpool.Pool, abs ABS, u absUser, user st
 			rep.Sessions++
 			t, ok := books[x.ItemID]
 			if !ok || t.audio == "" {
+				// a book removed from Audiobookshelf and added again leaves its old
+				// listening pointing nowhere; the name is all that is left of it
+				t.audio = titles[titleKey(x.Title)]
+			}
+			if t.audio == "" {
 				continue
 			}
 			rep.SessionsFound++
@@ -307,12 +319,18 @@ func queueProgress(queue func(string, ...any), user string, t target, p absProgr
 			on conflict (user_id, book_id, medium) do update set position_ms = excluded.position_ms,
 			  locator = excluded.locator, percent = excluded.percent, recorded_at = excluded.recorded_at,
 			  finished_at = coalesce(p.finished_at, excluded.finished_at), updated_at = now()
-			where p.recorded_at < excluded.recorded_at`,
+			where p.recorded_at < excluded.recorded_at
+			  or (p.recorded_at = excluded.recorded_at and p.percent = 0 and excluded.percent > 0)`,
 			user, book, medium, position, locator, min(max(percent, 0), 100), at, finished)
 	}
 	if t.audio != "" && (p.CurrentTime > 0 || p.IsFinished && p.Ebook == 0) {
 		ms := int64(p.CurrentTime * 1000)
-		percent := p.Progress * 100
+		done := p.Progress
+		// some entries have a place but no share of the book worked out
+		if done == 0 && p.Duration > 0 {
+			done = p.CurrentTime / p.Duration
+		}
+		percent := done * 100
 		if p.IsFinished {
 			percent = 100
 		}
@@ -329,6 +347,44 @@ func queueProgress(queue func(string, ...any), user string, t target, p absProgr
 		}
 		put(t.ebook, "ebook", percent, nil, place)
 	}
+}
+
+// titleKey is a title reduced to what two copies of a book share.
+func titleKey(title string) string {
+	title = strings.ReplaceAll(strings.ToLower(title), "(unabridged)", "")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, title)
+}
+
+// audioTitles finds the owner's audiobooks by title, leaving out any title two of them share.
+func audioTitles(ctx context.Context, db *pgxpool.Pool, owner string) (map[string]string, error) {
+	rows, err := db.Query(ctx, `select distinct b.id::text, b.title from public.books b
+		join public.media_files m on m.book_id = b.id and m.kind = 'audio'
+		where b.owner_id = $1 and b.deleted_at is null`, owner)
+	if err != nil {
+		return nil, err
+	}
+	titles, shared := map[string]string{}, map[string]bool{}
+	var book, title string
+	if _, err := pgx.ForEachRow(rows, []any{&book, &title}, func() error {
+		k := titleKey(title)
+		if _, ok := titles[k]; ok {
+			shared[k] = true
+		}
+		titles[k] = book
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for k := range shared {
+		delete(titles, k)
+	}
+	delete(titles, "")
+	return titles, nil
 }
 
 // matchItems links Audiobookshelf item ids to imported books by their folder, and reads

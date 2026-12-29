@@ -132,7 +132,7 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 			{"libraryItemId":"e","ebookProgress":0.25,"ebookLocation":"cfi","lastUpdate":2000},{"libraryItemId":"gone","progress":1,"lastUpdate":1}],
 			"bookmarks":[{"libraryItemId":"a","title":"here","time":12}]}`,
 		"/api/users/u2":                    `{"mediaProgress":[{"libraryItemId":"a","currentTime":1,"lastUpdate":9}]}`,
-		"/api/users/u1/listening-sessions": `{"numPages":1,"sessions":[{"id":"11111111-1111-1111-1111-111111111111","libraryItemId":"a","timeListening":60,"startedAt":1000},{"id":"steeped-1797570320602034-0","libraryItemId":"a","timeListening":30,"startedAt":2000}]}`,
+		"/api/users/u1/listening-sessions": `{"numPages":1,"sessions":[{"id":"11111111-1111-1111-1111-111111111111","libraryItemId":"a","timeListening":60,"startedAt":1000},{"id":"steeped-1797570320602034-0","libraryItemId":"a","timeListening":30,"startedAt":2000},{"id":"22222222-2222-2222-2222-222222222222","libraryItemId":"removed","displayTitle":"MOVED (Unabridged)","timeListening":10,"startedAt":3000},{"id":"33333333-3333-3333-3333-333333333333","libraryItemId":"removed","displayTitle":"Never Had It","timeListening":10,"startedAt":3000}]}`,
 		"/api/users/u2/listening-sessions": `{"numPages":0,"sessions":[]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +156,7 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 		t.Fatalf("dry run: %+v %v, rows %d", dry, err, count())
 	}
 	real, err := Progress(ctx, db, library, abs, owner, names, nil, false)
-	if err != nil || real.Written != 5 || count() != 5 || real.CollectionBooks != 1 {
+	if err != nil || real.Written != 6 || count() != 6 || real.CollectionBooks != 1 {
 		t.Fatalf("run: %+v %v, rows %d", real, err, count())
 	}
 	// the picture Audiobookshelf keeps apart comes too: counted in the trial, saved once
@@ -172,7 +172,19 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 		t.Fatalf("cover %s: %q %v", key, art, err)
 	}
 	again, err := Progress(ctx, db, library, abs, owner, names, nil, false)
-	if err != nil || again.Written != 0 || again.Covers != 0 || count() != 5 {
+	if err != nil || again.Written != 0 || again.Covers != 0 || count() != 6 {
 		t.Fatalf("second run: %+v %v", again, err)
+	}
+	// a place brought over as 0% is put right by running it again, at the same moment
+	answers["/api/users/u1"] = `{"mediaProgress":[{"libraryItemId":"a","currentTime":30,"duration":40,"lastUpdate":2000}]}`
+	if _, err := db.Exec(ctx, `update public.progress set percent = 0 where user_id = $1 and medium = 'audio'`, owner); err != nil {
+		t.Fatal(err)
+	}
+	var percent float64
+	if _, err := Progress(ctx, db, library, abs, owner, names, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `select percent from public.progress where user_id = $1 and medium = 'audio'`, owner).Scan(&percent); err != nil || percent != 75 {
+		t.Fatalf("percent %v %v", percent, err)
 	}
 }
