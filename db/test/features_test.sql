@@ -88,3 +88,18 @@ end $$;
 select admin_close_report((select id from reports where subject_type = 'problem'), false);
 select pg_temp.check((select resolved_at is not null from reports where subject_type = 'problem'), 'dismissed');
 reset role;
+
+-- ---------- asking by username (051) ----------
+set role authenticated;
+select pg_temp.login('d');
+select request_friend_by_username(' F_AA ');
+select request_friend_by_username('nobody_here');
+select pg_temp.check((select count(*) = 1 from friendships where requested_by = pg_temp.uid('d') and accepted_at is null),
+  'a private person can be asked by name, and an unknown name says nothing');
+insert into privacy_settings (user_id, accepts_friend_requests) values (pg_temp.uid('d'), false)
+  on conflict (user_id) do update set accepts_friend_requests = false;
+select pg_temp.login('c');
+select request_friend_by_username('f_dd');
+select pg_temp.check((select count(*) = 0 from friendships where requested_by = pg_temp.uid('c') and accepted_at is null),
+  'someone not taking requests gets none, and the asker is not told');
+reset role;
