@@ -38,6 +38,7 @@ off until turned on under Backups on the admin page; keep the key somewhere safe
 
 **Moving from Audiobookshelf:** `percolate import <folder> <your user id>` copies a library without changing
 it, and `percolate import-progress <your user id> --dry-run` shows what listening progress would come across.
+The progress import also fetches the covers Audiobookshelf keeps apart from the book folders.
 
 ## Try it on one machine
 

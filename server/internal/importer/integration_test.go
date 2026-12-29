@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -124,6 +125,7 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 	answers := map[string]string{
 		"/api/libraries":                `{"libraries":[{"id":"l1","mediaType":"book"}]}`,
 		"/api/libraries/l1/items":       `{"results":[{"id":"a","path":"/audiobooks/Audio/Zed/Moved"},{"id":"e","path":"/audiobooks/Books/Zed/Moved"},{"id":"gone","path":"/audiobooks/x"}]}`,
+		"/api/items/a/cover":            "\x89PNG\r\n\x1a\nkept apart from the folder",
 		"/api/libraries/l1/collections": `{"results":[{"name":"Favourites","books":[{"id":"a"}]}]}`,
 		"/api/users":                    `{"users":[{"id":"u1","username":"Old Name"},{"id":"u2","username":"stranger"}]}`,
 		"/api/users/u1": `{"mediaProgress":[{"libraryItemId":"a","progress":0.5,"currentTime":30,"lastUpdate":2000},
@@ -149,16 +151,28 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 			+ (select count(*) from public.listening_sessions where user_id = $1)`, owner).Scan(&n)
 		return n
 	}
-	dry, err := Progress(ctx, db, abs, owner, names, true)
+	dry, err := Progress(ctx, db, library, abs, owner, names, true)
 	if err != nil || dry.ProgressFound != 3 || dry.Progress != 4 || dry.UsersMatched != 1 || len(dry.UnmatchedUsers) != 1 || count() != 0 {
 		t.Fatalf("dry run: %+v %v, rows %d", dry, err, count())
 	}
-	real, err := Progress(ctx, db, abs, owner, names, false)
+	real, err := Progress(ctx, db, library, abs, owner, names, false)
 	if err != nil || real.Written != 5 || count() != 5 || real.CollectionBooks != 1 {
 		t.Fatalf("run: %+v %v, rows %d", real, err, count())
 	}
-	again, err := Progress(ctx, db, abs, owner, names, false)
-	if err != nil || again.Written != 0 || count() != 5 {
+	// the picture Audiobookshelf keeps apart comes too: counted in the trial, saved once
+	if dry.Covers != 1 || real.Covers != 1 {
+		t.Fatalf("covers: dry %d, run %d", dry.Covers, real.Covers)
+	}
+	var key string
+	if err := db.QueryRow(ctx, `select m.storage_key from public.media_files m join public.books b on b.id = m.book_id
+		where b.owner_id = $1 and m.kind = 'cover'`, owner).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if art, err := library.ReadFile(key); err != nil || !strings.HasSuffix(string(art), "apart from the folder") {
+		t.Fatalf("cover %s: %q %v", key, art, err)
+	}
+	again, err := Progress(ctx, db, library, abs, owner, names, false)
+	if err != nil || again.Written != 0 || again.Covers != 0 || count() != 5 {
 		t.Fatalf("second run: %+v %v", again, err)
 	}
 }

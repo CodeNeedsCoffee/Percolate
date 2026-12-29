@@ -176,14 +176,19 @@ func runImport(args []string) error {
 				return usage
 			}
 		}
-		rep, err := importer.Progress(ctx, db.Pool(), abs, args[1], names, dry)
+		library, err := os.OpenRoot(c.LibraryDir)
+		if err != nil {
+			return err
+		}
+		defer library.Close()
+		rep, err := importer.Progress(ctx, db.Pool(), library, abs, args[1], names, dry)
 		if err != nil {
 			return err
 		}
 		slog.Info("progress import finished", "dry_run", dry, "users", rep.Users, "users_matched", rep.UsersMatched,
 			"progress", rep.Progress, "progress_with_book", rep.ProgressFound, "bookmarks", rep.Bookmarks,
 			"bookmarks_with_book", rep.BookmarksFound, "sessions", rep.Sessions, "sessions_with_book", rep.SessionsFound,
-			"collections", rep.Collections, "written", rep.Written)
+			"collections", rep.Collections, "covers", rep.Covers, "written", rep.Written)
 		for _, name := range rep.UnmatchedUsers {
 			slog.Warn("no Percolate account for this person", "name", name)
 		}

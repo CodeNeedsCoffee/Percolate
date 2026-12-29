@@ -51,9 +51,9 @@ func TestProgressForManyUsers(t *testing.T) {
 			id(i), fmt.Sprintf("load_%05d", i))
 	}
 	exec(`insert into private.staff values ($1) on conflict do nothing`, id(0))
-	library, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	library, openErr := os.OpenRoot(t.TempDir())
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	src := fstest.MapFS{}
 	var items []string
@@ -116,7 +116,7 @@ func TestProgressForManyUsers(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	from := time.Now()
-	rep, err := Progress(ctx, db, abs, id(0), nil, false)
+	rep, err := Progress(ctx, db, library, abs, id(0), nil, false)
 	took := time.Since(from)
 	runtime.ReadMemStats(&after)
 	if err != nil {
@@ -133,16 +133,16 @@ func TestProgressForManyUsers(t *testing.T) {
 	// one person the old server can't answer for doesn't hold back the rest
 	exec(`delete from public.progress where user_id in ` + mine)
 	broken = strconv.Itoa(people)
-	part, err := Progress(ctx, db, abs, id(0), nil, false)
+	part, err := Progress(ctx, db, library, abs, id(0), nil, false)
 	if err != nil || len(part.Failed) != 1 || part.UsersMatched != people-1 || part.Written != (people-1)*started {
 		t.Fatalf("one failing: %v failed %v written %d", err, part.Failed, part.Written)
 	}
 	broken = ""
-	if back, err := Progress(ctx, db, abs, id(0), nil, false); err != nil || back.Written != started {
+	if back, err := Progress(ctx, db, library, abs, id(0), nil, false); err != nil || back.Written != started {
 		t.Fatalf("after mending: %d %v", back.Written, err)
 	}
 	from = time.Now()
-	again, err := Progress(ctx, db, abs, id(0), nil, false)
+	again, err := Progress(ctx, db, library, abs, id(0), nil, false)
 	if err != nil || again.Written != 0 || rows() != want {
 		t.Fatalf("second run: %d %v", again.Written, err)
 	}

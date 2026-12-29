@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -77,6 +78,7 @@ type ProgressReport struct {
 	Progress, ProgressFound                            int // entries, and those whose book was imported
 	Bookmarks, BookmarksFound, Sessions, SessionsFound int
 	Collections, CollectionBooks, Written              int
+	Covers                                             int // pictures fetched for books without one
 	UnmatchedUsers                                     []string
 	Failed                                             []string // people not moved, with why
 }
@@ -85,13 +87,17 @@ type target struct{ audio, ebook string }
 
 type absUser struct{ ID, Username string }
 
-// Progress copies listening progress, bookmarks, history and collections. names maps an
+// Progress copies listening progress, bookmarks, history and collections, and the covers of
+// books that have none into library. names maps an
 // Audiobookshelf username to a Percolate one where they differ; owner receives the collections.
 // Each person is saved on their own, so one who fails doesn't hold back the rest; they are
 // listed in Failed. With dryRun nothing is kept. Running it again only moves progress forward.
-func Progress(ctx context.Context, db *pgxpool.Pool, abs ABS, owner string, names map[string]string, dryRun bool) (rep ProgressReport, err error) {
+func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, owner string, names map[string]string, dryRun bool) (rep ProgressReport, err error) {
 	books, collections, err := matchItems(ctx, db, abs, owner)
 	if err != nil {
+		return rep, err
+	}
+	if err := moveCovers(ctx, db, library, abs, books, dryRun, &rep); err != nil {
 		return rep, err
 	}
 	var users struct {
