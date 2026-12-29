@@ -125,6 +125,10 @@ func text(event string, data map[string]any) string {
 		return name + " accepted your friend request"
 	case "jam.invite":
 		return name + " invited you to listen together"
+	case "circle.invite":
+		return name + " invited you to " + get("circle", "a circle")
+	case "circle.joined":
+		return name + " joined " + get("circle", "your circle")
 	case "tandem.invite":
 		return name + " invited you to read " + title + " together"
 	case "checkpoint.added":

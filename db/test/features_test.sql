@@ -184,3 +184,38 @@ select set_page_estimate('00000000-0000-0000-0000-0000000000f4', 999);
 reset role;
 select pg_temp.check((select page_estimate = 250 from books where id = '00000000-0000-0000-0000-0000000000f4'),
   'the first estimate stays');
+
+-- ---------- asking friends into a circle (057) ----------
+insert into groups (id, name, owner_id) values ('30000000-0000-0000-0042-000000000057','Invite club', pg_temp.uid('b'));
+insert into friendships (user_a, user_b, requested_by, accepted_at)
+  values (least(pg_temp.uid('b'), pg_temp.uid('c')), greatest(pg_temp.uid('b'), pg_temp.uid('c')), pg_temp.uid('b'), now())
+  on conflict (user_a, user_b) do update set accepted_at = now();
+insert into approved_contacts (user_id, contact_id) values (pg_temp.uid('e'), pg_temp.uid('b')) on conflict do nothing;
+insert into friendships (user_a, user_b, requested_by, accepted_at)
+  values (least(pg_temp.uid('b'), pg_temp.uid('e')), greatest(pg_temp.uid('b'), pg_temp.uid('e')), pg_temp.uid('b'), now())
+  on conflict do nothing;
+set role authenticated;
+select pg_temp.login('b');
+select pg_temp.check((select count(*) = 1 from circle_friends('30000000-0000-0000-0042-000000000057')
+  where user_id = pg_temp.uid('c') and not member and not asked), 'the owner sees a friend to ask');
+select pg_temp.denied($q$ select ask_to_circle('30000000-0000-0000-0042-000000000057', array[pg_temp.uid('d')]) $q$, 'only friends can be asked');
+select pg_temp.check((select ask_to_circle('30000000-0000-0000-0042-000000000057', array[pg_temp.uid('c'), pg_temp.uid('e')]) = 2), 'two friends are asked');
+select pg_temp.check((select ask_to_circle('30000000-0000-0000-0042-000000000057', array[pg_temp.uid('c')]) = 0), 'asking again does nothing');
+select pg_temp.denied('select * from group_asks', 'the invites table is closed');
+select pg_temp.login('c');
+select pg_temp.denied($q$ select * from circle_friends('30000000-0000-0000-0042-000000000057') $q$, 'only the owner picks friends');
+select pg_temp.check((select count(*) = 1 from my_circle_asks() where circle = 'Invite club' and name = 'b'), 'the friend sees who asked');
+select pg_temp.login('d');
+select pg_temp.denied($q$ select answer_circle_ask('30000000-0000-0000-0042-000000000057', true) $q$, 'nobody joins uninvited');
+select pg_temp.login('e');
+select pg_temp.denied($q$ select answer_circle_ask('30000000-0000-0000-0042-000000000057', true) $q$, 'a limited account still needs its guardian');
+select pg_temp.check((select count(*) = 1 from my_circle_asks()), 'and its invite stays');
+select answer_circle_ask('30000000-0000-0000-0042-000000000057', false);
+select pg_temp.check((select count(*) = 0 from my_circle_asks()), 'declining clears it');
+select pg_temp.login('c');
+select answer_circle_ask('30000000-0000-0000-0042-000000000057', true);
+select pg_temp.check((select count(*) = 0 from my_circle_asks()), 'accepting clears it');
+reset role;
+select pg_temp.check((select count(*) = 1 from group_members where group_id = '30000000-0000-0000-0042-000000000057' and user_id = pg_temp.uid('c')), 'and the friend is in');
+select pg_temp.check((select count(*) = 1 from notifications where user_id = pg_temp.uid('b') and event = 'circle.joined'), 'the owner hears back');
+select pg_temp.check((select count(*) = 1 from notifications where user_id = pg_temp.uid('c') and event = 'circle.invite' and data ->> 'circle' = 'Invite club'), 'the friend was told once');
