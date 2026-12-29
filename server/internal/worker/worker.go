@@ -150,6 +150,9 @@ func (w *Worker) Once(ctx context.Context) error {
 	if err := w.measure(ctx); err != nil {
 		return err
 	}
+	if err := w.covers(ctx); err != nil {
+		return err
+	}
 	return w.removeFiles(ctx)
 }
 
