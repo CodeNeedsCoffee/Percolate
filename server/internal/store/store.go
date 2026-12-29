@@ -304,7 +304,7 @@ func (s *Store) Overview(ctx context.Context, u auth.User) (map[string]any, erro
 	out := map[string]any{}
 	var raw []byte
 	err := s.pool.QueryRow(ctx, `select jsonb_build_object(
-		'failed_jobs', (select count(*) from public.jobs where status = 'failed' and error is distinct from 'cancelled' and created_at > now() - interval '7 days'),
+		'failed_jobs', (select count(*) from public.jobs where status = 'failed' and error is distinct from 'cancelled' and detail ->> 'dismissed' is null and created_at > now() - interval '7 days'),
 		'duplicates', (select count(*) from private.duplicate_sets()),
 		'open_reports', (select count(*) from public.reports where resolved_at is null),
 		'books', (select count(*) from public.books where deleted_at is null),
@@ -315,6 +315,22 @@ func (s *Store) Overview(ctx context.Context, u auth.User) (map[string]any, erro
 		return nil, translate(err)
 	}
 	return out, json.Unmarshal(raw, &out)
+}
+
+// Listening is who has saved an audio place in the last moments. A player reads well ahead of
+// where it is, or plays a download, so someone can be listening with no file being sent.
+func (s *Store) Listening(ctx context.Context) ([]string, error) {
+	// recorded_at too: an import writes old places now, and that isn't listening
+	rows, err := s.pool.Query(ctx, `select distinct user_id::text from public.progress where medium = 'audio'
+		and updated_at > now() - interval '45 seconds' and recorded_at > now() - interval '10 minutes'`)
+	if err != nil {
+		return nil, translate(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if ids == nil {
+		ids = []string{}
+	}
+	return ids, translate(err)
 }
 
 // QueueJob asks the worker to do something now.

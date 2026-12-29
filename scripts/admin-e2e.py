@@ -270,6 +270,10 @@ status, _ = call("POST", f"{SUPA}/rest/v1/rpc/admin_job", token, {"p_job": waiti
 check(status in (200, 204) or wait_job(f"id = '{waiting}'").startswith("done"), "a job can be cancelled before it runs")
 broken = sql(f"insert into public.jobs (kind, status, error, created_by) values ('scan', 'failed', 'broken', '{admin}') returning id")
 rpc("admin_job", {"p_job": broken, "p_action": "retry"})
+failures = lambda: get("/admin/overview")["failed_jobs"]
+before_dismiss = failures()
+rpc("admin_job", {"p_job": broken, "p_action": "dismiss"})
+check(failures() == before_dismiss - 1, "a dismissed job stops counting")
 
 status, out = call("GET", API + "/admin/backups", token)
 if status == 501:

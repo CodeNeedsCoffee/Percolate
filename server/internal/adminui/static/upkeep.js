@@ -24,7 +24,8 @@ pages.Jobs = async () => {
   const [o, settings] = await Promise.all([overview(), rpc('admin_settings')]);
   const cancelled = j => j.status === 'failed' && j.error === 'cancelled';
   const recent = j => Date.now() - new Date(j.created_at) < 7 * 864e5;
-  const failures = o.jobs.filter(j => j.status === 'failed' && !cancelled(j) && recent(j));
+  const dismissed = j => !!(j.detail && j.detail.dismissed);
+  const failures = o.jobs.filter(j => j.status === 'failed' && !cancelled(j) && !dismissed(j) && recent(j));
   const waiting = o.jobs.filter(j => j.status === 'queued' || j.status === 'running');
   const finished = o.jobs.filter(j => !failures.includes(j) && !waiting.includes(j));
   const lost = missingIn(newestScan(o)) ? [...new Set([newestScan(o).detail.missing].flat())] : [];
@@ -35,7 +36,8 @@ pages.Jobs = async () => {
   return [h1('Jobs'), note('Scans, conversions, backups and imports.'),
     h2('Failed'), list(failures.map(j => tagged('bad', 'Failed', row(jobName(j), [capital(j.error || 'no reason given'), 'Started ' + when(j.created_at)],
       // an import's key isn't kept, so it is started again from its own page
-      j.detail && j.detail.source === 'audiobookshelf' ? button('Open', () => go('Import')) : button('Retry', after(() => rpc('admin_job', { p_job: j.id, p_action: 'retry' })))))), 'Nothing failed this week'),
+      [j.detail && j.detail.source === 'audiobookshelf' ? button('Open', () => go('Import')) : button('Retry', after(() => rpc('admin_job', { p_job: j.id, p_action: 'retry' }))),
+        button('Dismiss', after(() => rpc('admin_job', { p_job: j.id, p_action: 'dismiss' })))]))), 'Nothing failed this week'),
     lost.length ? [h2('Books with missing files'), note('The last scan couldn’t find their files. Put them back, or delete the book.'),
       list([...found.map(b => row(b.title, [b.owner || 'shared catalog', b.folders.length ? 'Folder: ' + b.folders.join(', ') : '', b.deleted_at ? 'Deleted' : ''],
         button('Edit', () => editBook(b)))), lost.length > found.length ? row(count(lost.length - found.length, 'other book'), lost.length > 50 ? 'Not listed here' : 'Removed since the scan') : null].filter(Boolean))] : null,
@@ -164,7 +166,7 @@ const DID = {
   'book.edited': 'Edited a book', 'book.chapters': 'Changed chapters', 'book.joined': 'Joined editions', 'book.split': 'Separated an edition',
   'book.deleted': 'Deleted a book', 'book.restored': 'Restored a book', 'names.renamed': 'Renamed an author, series or tag', 'release.added': 'Added a release',
   'release.removed': 'Removed a release', 'report.removed': 'Removed something reported', 'report.dismissed': 'Dismissed a report',
-  'import.audiobookshelf': 'Imported from Audiobookshelf', 'job.cancel': 'Cancelled a job', 'job.retry': 'Retried a job', 'settings.changed': 'Changed settings',
+  'import.audiobookshelf': 'Imported from Audiobookshelf', 'job.cancel': 'Cancelled a job', 'job.retry': 'Retried a job', 'job.dismiss': 'Dismissed a failed job', 'settings.changed': 'Changed settings',
 };
 pages.Server = async () => {
   const [health, streams, logs, members, deliveries, audit] = await Promise.all([api('/admin/health'), api('/admin/streams'),
@@ -177,7 +179,9 @@ pages.Server = async () => {
     h2('Health'), list([good(health.database, 'Database', 'Answering', 'Not answering'),
       good(health.ffmpeg, 'Audio converter', 'Installed', 'ffmpeg is missing'), health.disk ? diskRow(health.disk) : null].filter(Boolean)),
     h2(`Streams: ${streams.streams.length} of ${streams.limit}`), list(streams.streams.map(s => row(name(s.user_id),
-      `Since ${when(s.started_at)}, ${size(s.bytes)} sent, about ${rate(s)}`)), 'Nobody is streaming'),
+      `Since ${when(s.started_at)}, ${size(s.bytes)} sent, about ${rate(s)}`)).concat(streams.listening
+      .filter(id => !streams.streams.some(s => s.user_id === id))
+      .map(id => row(name(id), 'Listening to audio saved ahead or downloaded. Nothing is being sent right now'))), 'Nobody is listening'),
     tools(button('Refresh', render)),
     h2('KOReader logins'), list(deliveries.koreader.map(k => row(k.username, `${k.member}, ${k.device}${k.revoked_at ? ', revoked' : ''}`,
       k.revoked_at ? null : danger('Revoke', `Revoke ${k.username}?`, after(() => rpc('admin_revoke_koreader', { p_username: k.username })), 'That e-reader stops syncing until its owner makes a new login in the app.'))), 'None'),

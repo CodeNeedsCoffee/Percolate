@@ -26,10 +26,11 @@ pages.Overview = async () => {
   if (o.open_reports) attention.push(tagged('warn', 'Review', row(count(o.open_reports, 'open report'), 'Waiting for you', open('Reports'))));
   if (newer) attention.push(tagged('warn', 'Update', row('A new version is ready', `Version ${newer}`, open('Updates'))));
 
-  const busy = [...new Set(streams.streams.map(s => name(s.user_id)))];
+  // someone can be listening with nothing being sent: the app reads well ahead
+  const busy = [...new Set([...streams.streams.map(s => s.user_id), ...streams.listening].map(name))];
   const now = [
     row(`${streams.streams.length} of ${streams.limit} streams in use`,
-      busy.length ? `${names3(busy)} ${busy.length === 1 ? 'is' : 'are'} streaming` : 'Nobody is streaming', open('Server')),
+      busy.length ? `${names3(busy)} ${busy.length === 1 ? 'is' : 'are'} listening` : 'Nobody is listening', open('Server')),
     o.disk ? diskRow(o.disk) : null,
     last ? tagged('ok', 'Done', row('Last backup: ' + when(last.at), count(backups.backups.length, 'copy', 'copies') + ' of the database kept',
       button('Back up now', () => queue('backup')))) : null,

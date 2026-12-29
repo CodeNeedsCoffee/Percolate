@@ -99,10 +99,15 @@ func (a *api) sendSignIn(w http.ResponseWriter, r *http.Request, u auth.User) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }
 
-func (a *api) streams(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+func (a *api) streams(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	a.applySettings()
 	_, limit := a.limit.Active()
-	writeJSON(w, http.StatusOK, map[string]any{"streams": a.limit.List(), "limit": limit})
+	listening, err := a.store.Listening(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"streams": a.limit.List(), "limit": limit, "listening": listening})
 }
 
 func (a *api) logs(w http.ResponseWriter, _ *http.Request, _ auth.User) {

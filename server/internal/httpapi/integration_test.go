@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -276,6 +277,21 @@ func TestAdminRoutes(t *testing.T) {
 		if code := get(path, member, "aal2"); code != 403 {
 			t.Errorf("%s as a member: %d", path, code)
 		}
+	}
+	// someone who just saved a place is listening, with or without a file being sent; an old place brought in isn't
+	listening := func() string {
+		_, _, raw := w.call("GET", "/api/v1/admin/streams", "", nil, map[string]string{"Authorization": "Bearer " + tokenAt(t, admin, "aal2")})
+		return string(raw)
+	}
+	w.exec(`insert into public.books (id, title) values ($1, 'Heard') on conflict do nothing`, id(212))
+	defer w.exec(`delete from public.books where id = $1`, id(212))
+	w.exec(`insert into public.progress (user_id, book_id, medium, percent, recorded_at) values ($1, $2, 'audio', 1, now() - interval '1 day')`, member, id(212))
+	if got := listening(); strings.Contains(got, member) {
+		t.Errorf("an old place counts as listening: %s", got)
+	}
+	w.exec(`update public.progress set recorded_at = now(), updated_at = now() where user_id = $1`, member)
+	if got := listening(); !strings.Contains(got, `"listening":["`+member+`"]`) {
+		t.Errorf("listening: %s", got)
 	}
 	// the overview counts what its pages list: not cancelled jobs, nor copies of deleted books
 	overview := func() (failed, twice float64) {

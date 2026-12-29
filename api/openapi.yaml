@@ -103,7 +103,7 @@ paths:
   /admin/invites:
     post: { summary: "Make an invite code. The optional body {\"note\": who it is for} is shown to admins", responses: { "201": { description: Done } } }
   /admin/streams:
-    get: { summary: "Who is streaming and how much, never what", responses: { "200": { description: Done } } }
+    get: { summary: "Who is streaming and how much, and who is listening, never what", responses: { "200": { description: Done } } }
   /admin/logs:
     get: { summary: "Warnings and errors since the server started", responses: { "200": { description: Done } } }
   /admin/health:
