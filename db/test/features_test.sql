@@ -103,3 +103,14 @@ select request_friend_by_username('f_dd');
 select pg_temp.check((select count(*) = 0 from friendships where requested_by = pg_temp.uid('c') and accepted_at is null),
   'someone not taking requests gets none, and the asker is not told');
 reset role;
+
+-- ---------- shelf icons (052) ----------
+set role authenticated;
+select pg_temp.login('d');
+insert into playlists (user_id, name) values (pg_temp.uid('d'), 'Iconic');
+update playlists set icon = 'rocket' where name = 'Iconic';
+select pg_temp.check((select icon = 'rocket' from playlists where name = 'Iconic'), 'a shelf keeps its icon');
+select pg_temp.login('c');
+update playlists set icon = 'star' where name = 'Iconic';
+reset role;
+select pg_temp.check((select icon = 'rocket' from playlists where name = 'Iconic'), 'only its owner changes it');
