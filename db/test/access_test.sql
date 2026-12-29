@@ -22,11 +22,20 @@ begin
   begin execute q; exception when insufficient_privilege then raise notice 'ok: %', what; return; end;
   raise exception 'FAILED: %', what;
 end $$;
+-- the one-call list (050) must show exactly what the tables do
+create function pg_temp.same_books() returns void language plpgsql as $$
+begin
+  perform pg_temp.check(
+    (select coalesce(array_agg(x ->> 'id' order by x ->> 'id'), '{}') from jsonb_array_elements(my_books()) x)
+    = (select coalesce(array_agg(id::text order by id::text), '{}') from books where deleted_at is null),
+    'my_books shows the same books');
+end $$;
 grant execute on all functions in schema pg_temp to authenticated, anon;
 
 set role authenticated;
 select pg_temp.login('a');
 select pg_temp.check((select count(*) from books) = 1, 'alice sees only her upload');
+select pg_temp.same_books();
 select pg_temp.check(save_progress('20000000-0000-0000-0000-00000000000a','audio',10, now() - interval '1 minute', 5000), 'progress saved');
 select pg_temp.check(not save_progress('20000000-0000-0000-0000-00000000000a','audio',2, now() - interval '1 hour', 100), 'stale device cannot rewind');
 select pg_temp.denied($q$select save_progress('20000000-0000-0000-0000-00000000000b','audio',1,now(),1)$q$, 'no progress on a book you cannot read');
@@ -138,6 +147,7 @@ insert into auth.mfa_factors (user_id, status) values ('00000000-0000-0000-0000-
 set role authenticated;
 select pg_temp.login('a');
 select pg_temp.check((select count(*) from books) = 0, '2FA user without second factor sees nothing');
+select pg_temp.same_books();
 select pg_temp.denied($q$select start_jam('20000000-0000-0000-0000-00000000000a')$q$, '2FA also guards functions');
 reset role;
 set role anon;
@@ -195,8 +205,10 @@ insert into library_access (library_id, group_id) values ('50000000-0000-0000-00
 
 select pg_temp.login('d');
 select pg_temp.check((select count(*) from books) = 0, 'someone not picked sees no books');
+select pg_temp.same_books();
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 1, 'a group member sees the shared library');
+select pg_temp.same_books();
 select pg_temp.check((select count(*) from access_groups) = 0, 'members cannot see group names');
 insert into libraries (id, owner_id, name) values ('50000000-0000-0000-0000-000000000002', auth.uid(), 'Copy');
 select pg_temp.denied($q$insert into library_books values ('50000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-00000000000b')$q$, 'a shared book cannot be passed on');
@@ -205,25 +217,31 @@ select pg_temp.login('b');
 insert into book_rules (book_id, group_id, allow) values ('20000000-0000-0000-0000-00000000000b','60000000-0000-0000-0000-000000000001', false);
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 0, 'a group can be blocked from one book');
+select pg_temp.same_books();
 select pg_temp.denied($q$select save_progress('20000000-0000-0000-0000-00000000000b','audio',1,now(),1)$q$, 'blocked book cannot be read');
 select pg_temp.login('b');
 insert into book_rules (book_id, person_id, allow) values ('20000000-0000-0000-0000-00000000000b','00000000-0000-0000-0000-00000000000c', true);
 insert into book_rules (book_id, person_id, allow) values ('20000000-0000-0000-0000-00000000000b','00000000-0000-0000-0000-00000000000d', true);
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 1, 'a rule naming a person beats the group rule');
+select pg_temp.same_books();
 select pg_temp.login('d');
 select pg_temp.check((select count(*) from books) = 1, 'one book can be shared with one person');
+select pg_temp.same_books();
 select pg_temp.login('b');
 update book_rules set allow = false where person_id is not null;
 select pg_temp.check((select count(*) from books) = 1, 'the owner always sees their own book');
+select pg_temp.same_books();
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 0, 'access is removed at once');
+select pg_temp.same_books();
 
 select pg_temp.login('b');
 update book_rules set allow = true where person_id is not null;
 insert into blocks values (auth.uid(), '00000000-0000-0000-0000-00000000000d');
 select pg_temp.login('d');
 select pg_temp.check((select count(*) from books) = 0, 'blocking overrides a one-book allow');
+select pg_temp.same_books();
 
 -- ---------- storage limit (006) ----------
 reset role;
@@ -263,6 +281,7 @@ insert into account_limits (user_id, guardian_id, max_age) values
 set role authenticated;
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 0, 'unrated books are hidden from a child');
+select pg_temp.same_books();
 select pg_temp.denied($q$update account_limits set max_age = 18, guardian_id = auth.uid()$q$, 'child cannot change guardian');
 update account_limits set max_age = 18;
 select pg_temp.check((select max_age from account_limits) = 10, 'child cannot raise their own limit');
@@ -271,17 +290,20 @@ select pg_temp.login('b');
 update books set min_age = 8 where id = '20000000-0000-0000-0000-00000000000b';
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 1, 'a suitably rated book appears');
+select pg_temp.same_books();
 select pg_temp.login('b');
 update account_limits set blocked_tags = '{horror}';
 insert into book_tags values ('20000000-0000-0000-0000-00000000000b','horror');
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 0, 'a blocked tag hides it');
+select pg_temp.same_books();
 select pg_temp.denied($q$select save_progress('20000000-0000-0000-0000-00000000000b','audio',1,now(),1)$q$, 'and it cannot be played');
 reset role;
 insert into limit_exceptions values ('00000000-0000-0000-0000-00000000000c','20000000-0000-0000-0000-00000000000b');
 set role authenticated;
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 1, 'a guardian exception shows it again');
+select pg_temp.same_books();
 
 -- ---------- child social (008): carol is the child, bob the guardian, dave a stranger ----------
 reset role;
@@ -318,16 +340,19 @@ select pg_temp.check((select suggested from book_age('20000000-0000-0000-0000-00
 delete from book_warnings;
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 1, 'a suggested age lets a suitable book through');
+select pg_temp.same_books();
 select pg_temp.login('b');
 update books set spice = 2, min_age = 8 where id = '20000000-0000-0000-0000-00000000000b';
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 0, 'spice limit holds even when the age is set low');
+select pg_temp.same_books();
 select pg_temp.login('b');
 update books set spice = 0 where id = '20000000-0000-0000-0000-00000000000b';
 insert into book_warnings values ('20000000-0000-0000-0000-00000000000b','death');
 update account_limits set blocked_tags = '{death}';
 select pg_temp.login('c');
 select pg_temp.check((select count(*) from books) = 0, 'a guardian can block a content warning');
+select pg_temp.same_books();
 
 -- ---------- suggestions (010): bob owns, dave reads, carol is limited ----------
 reset role;
@@ -339,10 +364,12 @@ select pg_temp.login('d');
 insert into rating_suggestions (book_id, user_id, spice) values ('20000000-0000-0000-0000-00000000000b', auth.uid(), 3);
 select pg_temp.denied($q$select decide_suggestion((select id from rating_suggestions), true)$q$, 'readers cannot approve their own');
 select pg_temp.check((select spice from books where id = '20000000-0000-0000-0000-00000000000b') = 0, 'a suggestion changes nothing until approved');
+select pg_temp.same_books();
 select pg_temp.login('b');
 select pg_temp.check((select count(*) from notifications where event = 'rating.suggested') = 1, 'owner is told');
 select decide_suggestion((select id from rating_suggestions where status = 'pending'), true);
 select pg_temp.check((select spice from books where id = '20000000-0000-0000-0000-00000000000b') = 3, 'approval applies it');
+select pg_temp.same_books();
 
 -- ---------- chat and checkpoints (011): bob hosts and owns, dave joins, carol is outside ----------
 reset role;
@@ -449,6 +476,7 @@ insert into libraries (id, owner_id, name, all_books) values
  ('30000000-0000-0000-0000-0000000000aa', auth.uid(), 'All my books', true);
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000e9","aal":"aal1","role":"authenticated"}', false);
 select pg_temp.check((select count(*) from books where title in ('Before', 'After')) = 0, 'not shared yet');
+select pg_temp.same_books();
 reset role;
 insert into library_access (library_id, person_id) values
  ('30000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000e9');
@@ -456,9 +484,11 @@ insert into books (id, owner_id, title) values
  ('20000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000e8', 'After');
 set role authenticated;
 select pg_temp.check((select count(*) from books where title in ('Before', 'After')) = 2, 'sharing all books covers later ones');
+select pg_temp.same_books();
 reset role;
 insert into book_rules (book_id, person_id, allow) values
  ('20000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000e9', false);
 set role authenticated;
 select pg_temp.check((select count(*) from books where title in ('Before', 'After')) = 1, 'a book rule still hides one');
+select pg_temp.same_books();
 reset role;
