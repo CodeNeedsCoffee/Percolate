@@ -365,6 +365,7 @@ function signOut(why) {
   token = null;
   sessionStorage.removeItem('token');
   sessionStorage.removeItem('refresh');
+  checkedKey = ''; // from import.js
   if ($('ask').open) $('ask').close('');
   askEmail(typeof why === 'string' ? why : '');
 }

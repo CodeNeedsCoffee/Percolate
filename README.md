@@ -57,6 +57,8 @@ scripts/run-local.sh admin you@example.test
 scripts/run-local.sh add /path/to/Author/Book/folders you@example.test
 ```
 
+`python3 scripts/admin-e2e.py` then tries every admin tool against it.
+
 The admin page is at `http://localhost:8440/admin/`. Sign-in emails are not sent; their codes appear at
 `http://localhost:8442`. `down` stops it and keeps your data, `reset` deletes it. This is for trying things
 out: it has no HTTPS and doesn't start at boot.

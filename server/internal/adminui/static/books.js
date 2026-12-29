@@ -75,6 +75,9 @@ async function editBook(b) {
       tags: names(f.tags.value), isbn: f.isbn.value.trim(), asin: f.asin.value.trim(), min_age: number(f.min_age.value),
       spice: number(f.spice.value), audience: f.audience.value, warnings: boxes.filter(x => x.box.checked).map(x => x.slug),
     };
+    patch.isbn = patch.isbn.replace(/[\s-]/g, '');
+    if (patch.isbn && !/^(\d{9}[\dXx]|\d{13})$/.test(patch.isbn)) return toast('An ISBN is 10 or 13 digits.', 8);
+    if (patch.asin && patch.asin.length !== 10) return toast('An ASIN is 10 characters.', 8);
     await rpc('admin_edit_books', { p_books: [b.id], p_patch: patch });
     saved = typed();
     toast('Saved');
