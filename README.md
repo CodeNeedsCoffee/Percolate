@@ -107,6 +107,11 @@ address is `API_URL` (or your Supabase project's URL).
 client of type "Web application" with the callback address as an authorised redirect URI. Keep the client ID
 and secret.
 
+Setting `GOOGLE_CLIENT_ID` to that web client ID lets the Android app sign in with the phone's own account
+sheet. That only works if the same Google project also has an "Android" client for the app's package name and
+signing certificate, which Google allows in one project only, so leave it unset unless you build the app
+yourself. Without it the app signs in through a browser tab.
+
 **Apple** (developer.apple.com, needs a paid developer account): create an App ID with "Sign in with Apple",
 then a Services ID whose return URL is the callback address, then a key for Sign in with Apple. Apple's
 "secret" is a token you generate from that key, and it expires after at most 6 months, so note when to renew it.

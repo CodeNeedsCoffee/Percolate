@@ -16,6 +16,7 @@ services:
       SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?}
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-} # only for projects still on a shared secret
       SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-} # optional; see README
       DATABASE_URL: ${DATABASE_URL:?} # the project's session pooler, port 5432
       # encrypted nightly. These sit on the same machine: copy them, and the key, somewhere else.
       PERCOLATE_BACKUP_DIR: /backups # where backups go; nothing is made until turned on in the admin page

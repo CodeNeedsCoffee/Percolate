@@ -34,6 +34,17 @@ func TestPublicRoutes(t *testing.T) {
 	}
 }
 
+func TestGoogleClientIDIsSaidOnlyWhenSet(t *testing.T) {
+	for _, id := range []string{"", "123.apps.googleusercontent.com"} {
+		rec := httptest.NewRecorder()
+		New(config.Config{GoogleClientID: id}, nil, nil, nil, nil).
+			ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/server", nil))
+		if said := strings.Contains(rec.Body.String(), "google_client_id"); said != (id != "") {
+			t.Fatalf("%q: %s", id, rec.Body)
+		}
+	}
+}
+
 func TestInvitePage(t *testing.T) {
 	h := New(config.Config{}, nil, nil, nil, nil)
 	for path, want := range map[string]string{"/invite": "Open in Steeped", "/invite.js": "steeped://app/percolate?server=", "/invite.css": ".button"} {

@@ -11,8 +11,10 @@ import (
 
 // Config is everything a host can set.
 type Config struct {
-	Listen          string
-	Name            string
+	Listen string
+	Name   string
+	// GoogleClientID is the web client the auth service signs in with; optional.
+	GoogleClientID  string
 	SupabaseURL     string
 	SupabaseAnonKey string
 	JWTSecret       string
@@ -32,6 +34,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c := Config{
 		Listen:          or(getenv("PERCOLATE_LISTEN"), ":8440"),
 		Name:            or(getenv("PERCOLATE_NAME"), "Percolate"),
+		GoogleClientID:  getenv("GOOGLE_CLIENT_ID"),
 		SupabaseURL:     getenv("SUPABASE_URL"),
 		SupabaseAnonKey: getenv("SUPABASE_ANON_KEY"),
 		JWTSecret:       getenv("SUPABASE_JWT_SECRET"),

@@ -80,14 +80,19 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		if chosen := a.applySettings(); chosen != "" {
 			name = chosen
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		settings := map[string]any{
 			"name":              name,
 			"version":           Version,
 			"api_version":       APIVersion,
 			"supabase_url":      c.SupabaseURL,
 			"supabase_anon_key": c.SupabaseAnonKey,
 			"auth_url":          c.AuthURL,
-		})
+		}
+		// lets an app use the phone's own Google sign-in instead of a browser
+		if c.GoogleClientID != "" {
+			settings["google_client_id"] = c.GoogleClientID
+		}
+		writeJSON(w, http.StatusOK, settings)
 	})
 	invitepage.Register(mux)
 	if s != nil {
