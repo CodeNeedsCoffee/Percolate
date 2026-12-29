@@ -246,6 +246,10 @@ func (w *Worker) removeFiles(ctx context.Context) error {
 			slog.Warn("could not remove a deleted file", "error", err)
 			continue
 		}
+		// its small copy goes with it
+		if err := w.Library.Remove(library.ThumbPath(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("could not remove a thumbnail", "error", err)
+		}
 		// remove folders left holding nothing but details
 		dir := path.Dir(key)
 		if entries, err := fs.ReadDir(w.Library.FS(), dir); err == nil && len(entries) == 1 && entries[0].Name() == "metadata.json" {

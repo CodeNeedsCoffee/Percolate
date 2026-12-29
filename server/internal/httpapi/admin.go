@@ -248,9 +248,16 @@ func (a *api) cover(w http.ResponseWriter, r *http.Request, u auth.User) {
 		if err != nil {
 			break
 		}
-		w.Header().Set("Content-Type", f.Mime)
+		mime, send := f.Mime, file
+		if r.URL.Query().Get("size") == "small" {
+			if small, ok := a.thumbnail(r.Context(), f.Key, file, info); ok {
+				defer small.Close()
+				mime, send = "image/jpeg", small
+			}
+		}
+		w.Header().Set("Content-Type", mime)
 		w.Header().Set("Cache-Control", "private, max-age=86400")
-		http.ServeContent(w, r, "", info.ModTime(), file)
+		http.ServeContent(w, r, "", info.ModTime(), send)
 		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no cover"})
