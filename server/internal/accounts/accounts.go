@@ -144,3 +144,14 @@ func (a *Admin) Delete(ctx context.Context, user string) error {
 	}
 	return err
 }
+
+// CreateMember makes an account for someone whose address is already known, as when moving in
+// from another server. No email is sent: they sign in later with a code, Google or Apple.
+func (a *Admin) CreateMember(ctx context.Context, email string) (string, error) {
+	var user struct{ ID string }
+	err := a.do(ctx, http.MethodPost, "/admin/users", map[string]any{"email": email, "email_confirm": true}, &user)
+	if err == nil && user.ID == "" {
+		err = errors.New("no account was made")
+	}
+	return user.ID, err
+}

@@ -38,7 +38,11 @@ off until turned on under Backups on the admin page; keep the key somewhere safe
 
 **Moving from Audiobookshelf:** `percolate import <folder> <your user id>` copies a library without changing
 it, and `percolate import-progress <your user id> --dry-run` shows what listening progress would come across.
-The progress import also fetches the covers Audiobookshelf keeps apart from the book folders.
+The progress import also fetches the covers Audiobookshelf keeps apart from the book folders. Add
+`--create-accounts` to give everyone with an email address an account, matched by that address. No
+email is sent; they sign in with an emailed code, Google or Apple. It needs `SUPABASE_SERVICE_KEY`,
+and a mail sender set up in Supabase before codes reach people outside the project's team. New
+accounts see no books until you share yours with them on the admin page.
 
 ## Try it on one machine
 

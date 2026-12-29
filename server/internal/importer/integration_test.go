@@ -151,11 +151,11 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 			+ (select count(*) from public.listening_sessions where user_id = $1)`, owner).Scan(&n)
 		return n
 	}
-	dry, err := Progress(ctx, db, library, abs, owner, names, true)
+	dry, err := Progress(ctx, db, library, abs, owner, names, nil, true)
 	if err != nil || dry.ProgressFound != 3 || dry.Progress != 4 || dry.UsersMatched != 1 || len(dry.UnmatchedUsers) != 1 || count() != 0 {
 		t.Fatalf("dry run: %+v %v, rows %d", dry, err, count())
 	}
-	real, err := Progress(ctx, db, library, abs, owner, names, false)
+	real, err := Progress(ctx, db, library, abs, owner, names, nil, false)
 	if err != nil || real.Written != 5 || count() != 5 || real.CollectionBooks != 1 {
 		t.Fatalf("run: %+v %v, rows %d", real, err, count())
 	}
@@ -171,7 +171,7 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 	if art, err := library.ReadFile(key); err != nil || !strings.HasSuffix(string(art), "apart from the folder") {
 		t.Fatalf("cover %s: %q %v", key, art, err)
 	}
-	again, err := Progress(ctx, db, library, abs, owner, names, false)
+	again, err := Progress(ctx, db, library, abs, owner, names, nil, false)
 	if err != nil || again.Written != 0 || again.Covers != 0 || count() != 5 {
 		t.Fatalf("second run: %+v %v", again, err)
 	}

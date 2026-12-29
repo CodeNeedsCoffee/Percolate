@@ -141,11 +141,11 @@ func newWorker(c config.Config, db *store.Store, library *os.Root) (*worker.Work
 // runImport handles:
 //
 //	percolate import <library folder to read> <owner user id>
-//	percolate import-progress <owner user id> [--dry-run] [old-name=new-name ...]
+//	percolate import-progress <owner user id> [--dry-run] [--create-accounts] [old-name=new-name ...]
 //
 // import-progress reads the Audiobookshelf address and key from ABS_URL and ABS_TOKEN.
 func runImport(args []string) error {
-	usage := errors.New("usage: percolate import <folder> <owner id> | percolate import-progress <owner id> [--dry-run] [abs-name=percolate-name ...]")
+	usage := errors.New("usage: percolate import <folder> <owner id> | percolate import-progress <owner id> [--dry-run] [--create-accounts] [abs-name=percolate-name ...]")
 	if len(args) < 2 || (args[0] != "import" && args[0] != "import-progress") {
 		return usage
 	}
@@ -167,8 +167,15 @@ func runImport(args []string) error {
 			return errors.New("set ABS_URL and ABS_TOKEN")
 		}
 		names, dry := map[string]string{}, false
+		var maker importer.Accounts
 		for _, a := range args[2:] {
-			if a == "--dry-run" {
+			if a == "--create-accounts" {
+				admin := accounts.New(c.AuthURL, c.ServiceKey)
+				if admin == nil {
+					return errors.New("set SUPABASE_SERVICE_KEY to create accounts")
+				}
+				maker = admin
+			} else if a == "--dry-run" {
 				dry = true
 			} else if old, new, ok := strings.Cut(a, "="); ok {
 				names[old] = new
@@ -181,7 +188,7 @@ func runImport(args []string) error {
 			return err
 		}
 		defer library.Close()
-		rep, err := importer.Progress(ctx, db.Pool(), library, abs, args[1], names, dry)
+		rep, err := importer.Progress(ctx, db.Pool(), library, abs, args[1], names, maker, dry)
 		if err != nil {
 			return err
 		}
@@ -189,6 +196,13 @@ func runImport(args []string) error {
 			"progress", rep.Progress, "progress_with_book", rep.ProgressFound, "bookmarks", rep.Bookmarks,
 			"bookmarks_with_book", rep.BookmarksFound, "sessions", rep.Sessions, "sessions_with_book", rep.SessionsFound,
 			"collections", rep.Collections, "covers", rep.Covers, "written", rep.Written)
+		for _, name := range rep.NewAccounts {
+			made := "account created"
+			if dry {
+				made = "account would be created"
+			}
+			slog.Info(made, "name", name)
+		}
 		for _, name := range rep.UnmatchedUsers {
 			slog.Warn("no Percolate account for this person", "name", name)
 		}

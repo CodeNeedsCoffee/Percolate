@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,19 +81,24 @@ type ProgressReport struct {
 	Collections, CollectionBooks, Written              int
 	Covers                                             int // pictures fetched for books without one
 	UnmatchedUsers                                     []string
+	NewAccounts                                        []string // made, or in a dry run to be made
 	Failed                                             []string // people not moved, with why
 }
 
 type target struct{ audio, ebook string }
 
-type absUser struct{ ID, Username string }
+type absUser struct {
+	ID, Username, Email string
+	Active              *bool `json:"isActive"`
+}
 
 // Progress copies listening progress, bookmarks, history and collections, and the covers of
 // books that have none into library. names maps an
-// Audiobookshelf username to a Percolate one where they differ; owner receives the collections.
+// Audiobookshelf username to a Percolate one where they differ; with maker, people who have an
+// email address and no account are given one; owner receives the collections.
 // Each person is saved on their own, so one who fails doesn't hold back the rest; they are
 // listed in Failed. With dryRun nothing is kept. Running it again only moves progress forward.
-func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, owner string, names map[string]string, dryRun bool) (rep ProgressReport, err error) {
+func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, owner string, names map[string]string, maker Accounts, dryRun bool) (rep ProgressReport, err error) {
 	books, collections, err := matchItems(ctx, db, abs, owner)
 	if err != nil {
 		return rep, err
@@ -106,18 +112,27 @@ func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, 
 	if err := abs.get(ctx, "/api/users", &users); err != nil {
 		return rep, err
 	}
+	seen := map[string]bool{}
 	for _, u := range users.Users {
-		name := names[u.Username]
-		if name == "" {
-			name = strings.ToLower(u.Username)
-		}
 		before := rep
-		err := moveUser(ctx, db, abs, u, name, books, dryRun, &rep)
+		var err error
+		// two people can't share one sign-in, and their places would run together
+		if email := strings.ToLower(strings.TrimSpace(u.Email)); maker != nil && email != "" && seen[email] {
+			err = errors.New("another person here has the same email address")
+		} else {
+			seen[email] = true
+			var user string
+			if user, err = member(ctx, db, maker, u, names[u.Username], dryRun, &rep); err == nil {
+				err = moveUser(ctx, db, abs, u, user, books, dryRun, &rep)
+			}
+		}
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
 		if err != nil {
+			made := rep.NewAccounts
 			rep = before // none of theirs was kept
+			rep.NewAccounts = made
 			rep.Failed = append(rep.Failed, fmt.Sprintf("%s: %v", u.Username, err))
 		}
 		rep.Users++
@@ -126,7 +141,7 @@ func Progress(ctx context.Context, db *pgxpool.Pool, library *os.Root, abs ABS, 
 }
 
 // moveUser reads one person from Audiobookshelf, then writes all of theirs in one go.
-func moveUser(ctx context.Context, db *pgxpool.Pool, abs ABS, u absUser, name string, books map[string]target, dryRun bool, rep *ProgressReport) error {
+func moveUser(ctx context.Context, db *pgxpool.Pool, abs ABS, u absUser, user string, books map[string]target, dryRun bool, rep *ProgressReport) error {
 	var full struct {
 		Progress  []absProgress `json:"mediaProgress"`
 		Bookmarks []absBookmark `json:"bookmarks"`
@@ -134,14 +149,11 @@ func moveUser(ctx context.Context, db *pgxpool.Pool, abs ABS, u absUser, name st
 	if err := abs.get(ctx, "/api/users/"+url.PathEscape(u.ID), &full); err != nil {
 		return err
 	}
-	var user string
-	err := db.QueryRow(ctx, `select id::text from public.profiles where username = $1`, name).Scan(&user)
-	if errors.Is(err, pgx.ErrNoRows) {
-		rep.UnmatchedUsers = append(rep.UnmatchedUsers, u.Username)
-	} else if err != nil {
-		return err
-	} else {
+	switch {
+	case user != "":
 		rep.UsersMatched++
+	case !slices.Contains(rep.NewAccounts, u.Username):
+		rep.UnmatchedUsers = append(rep.UnmatchedUsers, u.Username)
 	}
 	batch := &pgx.Batch{}
 	written := 0
