@@ -49,6 +49,21 @@ func (a ABS) get(ctx context.Context, p string, into any) error {
 	return json.NewDecoder(res.Body).Decode(into)
 }
 
+// Usernames lists who is on the server, which also shows the address and key work.
+func (a ABS) Usernames(ctx context.Context) ([]string, error) {
+	var users struct {
+		Users []absUser `json:"users"`
+	}
+	if err := a.get(ctx, "/api/users", &users); err != nil {
+		return nil, err
+	}
+	names := make([]string, len(users.Users))
+	for i, u := range users.Users {
+		names[i] = u.Username
+	}
+	return names, nil
+}
+
 type absProgress struct {
 	ItemID      string  `json:"libraryItemId"`
 	EpisodeID   *string `json:"episodeId"`

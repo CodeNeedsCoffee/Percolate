@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/accounts"
@@ -44,6 +45,7 @@ type api struct {
 	settingsAt time.Time
 	serverName string
 	services   services
+	importing  atomic.Bool
 }
 
 // Players fetch ahead in pieces, so a backup waits this long after the last one.
@@ -109,6 +111,7 @@ func New(c config.Config, s *store.Store, v *auth.Verifier, library *os.Root, ad
 		mux.HandleFunc("POST /api/v1/recover", a.signedIn(a.recoverFactor))
 		mux.HandleFunc("GET /api/v1/admin/overview", a.admin(a.overview))
 		mux.HandleFunc("POST /api/v1/admin/jobs", a.admin(a.queueJob))
+		mux.HandleFunc("POST /api/v1/admin/import/audiobookshelf", a.admin(a.importAudiobookshelf))
 		mux.HandleFunc("POST /api/v1/admin/children", a.admin(a.createChild))
 		mux.HandleFunc("GET /api/v1/admin/members", a.admin(a.members))
 		mux.HandleFunc("PUT /api/v1/admin/members/{id}", a.admin(a.setMember))

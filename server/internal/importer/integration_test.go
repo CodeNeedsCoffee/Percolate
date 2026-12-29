@@ -144,6 +144,9 @@ func TestProgressFromAudiobookshelf(t *testing.T) {
 	}))
 	defer srv.Close()
 	abs := ABS{URL: srv.URL, Token: "k"}
+	if who, err := abs.Usernames(ctx); err != nil || len(who) != 2 || who[0] != "Old Name" {
+		t.Fatalf("usernames: %v %v", who, err)
+	}
 	names := map[string]string{"Old Name": "mover_t"}
 	count := func() (n int) {
 		_ = db.QueryRow(ctx, `select (select count(*) from public.progress where user_id = $1)

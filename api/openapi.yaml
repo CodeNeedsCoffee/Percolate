@@ -82,6 +82,10 @@ paths:
     get: { summary: "What needs attention, counts and recent jobs", responses: { "200": { description: Done } } }
   /admin/jobs:
     post: { summary: "Start a folder scan or a backup", responses: { "202": { description: Done } } }
+  /admin/import/audiobookshelf:
+    post:
+      summary: "Bring listening over from an Audiobookshelf server, which is only read. Body: url, token (an admin's API key, used for this run and never kept), me (your own username there), dry_run, create_accounts. The answer comes at once; the job list shows the result. 409 while one is running."
+      responses: { "202": { description: Started }, "400": { description: "The address, key or name is wrong" }, "409": { description: An import is already running } }
   /admin/children:
     post: { summary: "Make a child account", responses: { "201": { description: Done } } }
   /admin/members:

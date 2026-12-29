@@ -38,6 +38,9 @@ off until turned on under Backups on the admin page; keep the key somewhere safe
 
 **Moving from Audiobookshelf:** `percolate import <folder> <your user id>` copies a library without changing
 it, and `percolate import-progress <your user id> --dry-run` shows what listening progress would come across.
+The same progress import is on the admin page under Import: give the Audiobookshelf address, an admin's
+API key (used for that run only) and your username there, check first, then import. It can be run again to
+catch up on anything listened to since.
 The progress import also fetches the covers Audiobookshelf keeps apart from the book folders. Add
 `--create-accounts` to give everyone with an email address an account, matched by that address. No
 email is sent; they sign in with an emailed code, Google or Apple. It needs `SUPABASE_SERVICE_KEY`,

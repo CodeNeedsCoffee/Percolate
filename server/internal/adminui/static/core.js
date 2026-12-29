@@ -249,7 +249,7 @@ addEventListener('popstate', async () => {
 });
 const fromAddress = () => SECTIONS.find(s => '#' + s === location.hash.split('/')[0]) || 'Overview';
 
-const SECTIONS = ['Overview', 'Members', 'Books', 'Sharing', 'Jobs', 'Duplicates', 'Reports', 'Backups', 'Updates', 'Server', 'Settings'];
+const SECTIONS = ['Overview', 'Members', 'Books', 'Sharing', 'Import', 'Jobs', 'Duplicates', 'Reports', 'Backups', 'Updates', 'Server', 'Settings'];
 let counts = {};
 function drawNav() {
   const nav = $('nav');
