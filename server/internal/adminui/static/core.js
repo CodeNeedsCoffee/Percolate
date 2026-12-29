@@ -275,6 +275,19 @@ async function overview() {
   return o;
 }
 
+// who is listening changes by itself, so the pages that say so look again
+let liveTimer;
+function keepCurrent(asked) {
+  clearTimeout(liveTimer);
+  if (asked !== 'Overview' && asked !== 'Server') return;
+  const look = () => {
+    if (page !== asked || shown !== asked || !token) return;
+    if (document.hidden || $('ask').open) liveTimer = setTimeout(look, 10000);
+    else render(true);
+  };
+  liveTimer = setTimeout(look, 10000);
+}
+
 let turn = 0;
 async function render(quietly) {
   unsaved = null;
@@ -291,6 +304,7 @@ async function render(quietly) {
     if (mine !== turn) return; // they have gone somewhere else since
     drawNav();
     show(asked, content);
+    keepCurrent(asked);
     // everything else that could have changed the numbers
     if (asked !== 'Overview' && asked !== 'Jobs') overview().then(() => { if (token) drawNav(); }, () => {});
   } catch (err) {

@@ -178,7 +178,7 @@ pages.Server = async () => {
   return [h1('Server'), note(`Version ${health.version}, running for ${hours < 48 ? count(Math.floor(hours), 'hour') : count(Math.floor(hours / 24), 'day')}.`),
     h2('Health'), list([good(health.database, 'Database', 'Answering', 'Not answering'),
       good(health.ffmpeg, 'Audio converter', 'Installed', 'ffmpeg is missing'), health.disk ? diskRow(health.disk) : null].filter(Boolean)),
-    h2(`Streams: ${streams.streams.length} of ${streams.limit}`), list(streams.streams.map(s => row(name(s.user_id),
+    h2('Listening now'), note(`${streams.streams.length} of ${streams.limit} streams in use`), list(streams.streams.map(s => row(name(s.user_id),
       `Since ${when(s.started_at)}, ${size(s.bytes)} sent, about ${rate(s)}`)).concat(streams.listening
       .filter(id => !streams.streams.some(s => s.user_id === id))
       .map(id => row(name(id), 'Listening to audio saved ahead or downloaded. Nothing is being sent right now'))), 'Nobody is listening'),
