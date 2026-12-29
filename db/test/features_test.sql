@@ -160,3 +160,27 @@ insert into playlists (user_id, name, kind, scope) values (pg_temp.uid('d'), 'To
 select pg_temp.check((select scope = 'friends' from playlists where user_id = pg_temp.uid('d') and kind = 'tbr'),
   'a to-be-read list can be shared before anything is on it');
 reset role;
+
+-- ---------- pages and stats (055) ----------
+update books set duration_ms = 36000000 where id = '00000000-0000-0000-0000-0000000000f4';
+set role authenticated;
+select pg_temp.login('b');
+select pg_temp.check((select (profile_card(pg_temp.uid('b'))->'stats'->>'pages')::int >= 310),
+  'ten hours of audio counts as about 310 pages');
+update books set page_count = 400 where id = '00000000-0000-0000-0000-0000000000f4';
+select pg_temp.check((select (profile_card(pg_temp.uid('b'), 0, 'all')->'stats'->>'longest')::int = 400),
+  'the owner''s page count wins');
+insert into listening_sessions (id, user_id, book_id, started_at, listened_ms) values
+  (gen_random_uuid(), pg_temp.uid('b'), '00000000-0000-0000-0000-0000000000f4', now(), 120000),
+  (gen_random_uuid(), pg_temp.uid('b'), '00000000-0000-0000-0000-0000000000f4', now() - interval '40 days', 600000);
+select pg_temp.check((select (profile_card(pg_temp.uid('b'), 0, '7')->'stats'->>'time')::bigint <
+  (profile_card(pg_temp.uid('b'), 0, '90')->'stats'->>'time')::bigint), 'a shorter stretch holds less time');
+select pg_temp.check((select (profile_card(pg_temp.uid('b'))->'stats'->>'streak')::int >= 1), 'today keeps a streak');
+update profiles set stat_picks = '{streak,pages,authors}', stat_range = '30' where id = pg_temp.uid('b');
+select pg_temp.check((select profile_card(pg_temp.uid('b'))->>'range' = '30'), 'the chosen stretch is kept');
+select pg_temp.login('c');
+select set_page_estimate('00000000-0000-0000-0000-0000000000f4', 250);
+select set_page_estimate('00000000-0000-0000-0000-0000000000f4', 999);
+reset role;
+select pg_temp.check((select page_estimate = 250 from books where id = '00000000-0000-0000-0000-0000000000f4'),
+  'the first estimate stays');
