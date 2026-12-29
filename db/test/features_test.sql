@@ -114,3 +114,27 @@ select pg_temp.login('c');
 update playlists set icon = 'star' where name = 'Iconic';
 reset role;
 select pg_temp.check((select icon = 'rocket' from playlists where name = 'Iconic'), 'only its owner changes it');
+
+-- ---------- profile card (053) ----------
+-- earlier tests end with a block between these two
+delete from blocks where blocker in (pg_temp.uid('b'), pg_temp.uid('c'));
+insert into friendships (user_a, user_b, requested_by, accepted_at)
+  values (pg_temp.uid('b'), pg_temp.uid('c'), pg_temp.uid('b'), now())
+  on conflict (user_a, user_b) do update set accepted_at = now();
+set role authenticated;
+select pg_temp.login('b');
+update profiles set bio = 'Hello', avatar_emoji = '🦊', avatar_color = 3 where id = pg_temp.uid('b');
+select pg_temp.check((select profile_card(pg_temp.uid('b'))->'stats' <> 'null'::jsonb), 'I see my own stats');
+select pg_temp.login('c');
+select pg_temp.check((select profile_card(pg_temp.uid('b'))->>'bio' = 'Hello'), 'a friend reads my bio');
+select pg_temp.check((select profile_card(pg_temp.uid('b'))->'stats' = 'null'::jsonb), 'stats start private');
+select pg_temp.login('b');
+insert into privacy_settings (user_id, share_stats) values (pg_temp.uid('b'), 'friends')
+  on conflict (user_id) do update set share_stats = 'friends';
+select pg_temp.login('c');
+select pg_temp.check((select profile_card(pg_temp.uid('b'))->'stats' <> 'null'::jsonb), 'a friend sees shared stats');
+select pg_temp.login('d');
+select pg_temp.check((select profile_card(pg_temp.uid('b')) is null), 'a stranger gets no card');
+update profiles set bio = 'Hacked' where id = pg_temp.uid('b');
+reset role;
+select pg_temp.check((select bio = 'Hello' from profiles where id = pg_temp.uid('b')), 'only I write my bio');
