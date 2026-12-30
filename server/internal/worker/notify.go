@@ -129,6 +129,8 @@ func text(event string, data map[string]any) string {
 		return name + " invited you to " + get("circle", "a circle")
 	case "circle.joined":
 		return name + " joined " + get("circle", "your circle")
+	case "circle.share":
+		return "Share how far you are in " + title + " with " + get("circle", "your circle")
 	case "tandem.invite":
 		return name + " invited you to read " + title + " together"
 	case "checkpoint.added":

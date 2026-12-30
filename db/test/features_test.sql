@@ -219,3 +219,31 @@ reset role;
 select pg_temp.check((select count(*) = 1 from group_members where group_id = '30000000-0000-0000-0042-000000000057' and user_id = pg_temp.uid('c')), 'and the friend is in');
 select pg_temp.check((select count(*) = 1 from notifications where user_id = pg_temp.uid('b') and event = 'circle.joined'), 'the owner hears back');
 select pg_temp.check((select count(*) = 1 from notifications where user_id = pg_temp.uid('c') and event = 'circle.invite' and data ->> 'circle' = 'Invite club'), 'the friend was told once');
+
+-- ---------- places and the nudge to share (058) ----------
+reset role;
+insert into works (id, title) values ('40000000-0000-0000-0042-000000000058','Nudge book');
+insert into books (id, owner_id, title, work_id, duration_ms) values
+  ('20000000-0000-0000-0042-000000000058','00000000-0000-0000-0042-00000000000c','Nudge book','40000000-0000-0000-0042-000000000058', 7200000);
+insert into progress (user_id, book_id, medium, position_ms, percent, recorded_at) values
+  ('00000000-0000-0000-0042-00000000000c','20000000-0000-0000-0042-000000000058','audio', 3600000, 50, now());
+delete from notifications where event = 'circle.share';
+select pg_temp.login('b');  -- the one who picks the book
+delete from group_books where group_id = '30000000-0000-0000-0042-000000000001';
+insert into group_books (group_id, work_id) values ('30000000-0000-0000-0042-000000000001','40000000-0000-0000-0042-000000000058');
+select pg_temp.check((select count(*) = 1 from notifications where user_id = pg_temp.uid('c') and event = 'circle.share'
+  and data ->> 'title' = 'Nudge book'), 'a member not sharing is reminded');
+set role authenticated;
+select pg_temp.login('b');
+select pg_temp.check((select count(*) = 0 from places(array['40000000-0000-0000-0042-000000000058']::uuid[], array[pg_temp.uid('c')])), 'an unshared place stays hidden');
+select pg_temp.login('d');
+select pg_temp.check((select not circle_needs_share('30000000-0000-0000-0042-000000000001')), 'an outsider is not asked');
+select pg_temp.denied($q$ select share_circle_progress('30000000-0000-0000-0042-000000000001') $q$, 'an outsider cannot share into a circle');
+select pg_temp.login('c');
+select pg_temp.check((select circle_needs_share('30000000-0000-0000-0042-000000000001')), 'the circle screen asks too');
+select pg_temp.check((select share_circle_progress('30000000-0000-0000-0042-000000000001') = 1), 'one tap shares');
+select pg_temp.check((select not circle_needs_share('30000000-0000-0000-0042-000000000001')), 'and the asking stops');
+select pg_temp.login('b');
+select pg_temp.check((select count(*) = 1 from places(array['40000000-0000-0000-0042-000000000058']::uuid[], array[pg_temp.uid('c')])
+  where position_ms = 3600000 and duration_ms = 7200000 and percent = 50 and medium = 'audio'), 'the circle sees how far in');
+reset role;
