@@ -257,11 +257,22 @@ given the key, which is not in the folder. A run may take 12 hours, and other jo
 is emptied afterwards and an interrupted run starts again, so ask the destination what it already has. Exit with
 an error and a message on standard error if anything wasn't copied: admins are shown it.
 
+**Browsing books to wish for** (`browse`) is not a program. It joins a Refill server, a separate
+program that finds books in shops and libraries, which people then look through from the app's wish list.
+`plugin.json` holds its address, as this server reaches it, and the secret set on both sides, at least 32
+characters:
+
+```json
+{ "name": "Refill", "kind": "browse", "url": "http://refill:8096", "secret": "..." }
+```
+
+Refill isn't told who is looking. Members with limits can't browse, as nothing there is rated.
+
 Set `PERCOLATE_PLUGIN_CATALOG` to the https address of a list of plugins to install them from the admin page. The
 list is JSON: `[{"slug", "name", "kind", "description", "version", "url", "sha256"}]`, where `url` is a zip of the
 plugin folder's files and `sha256` is the zip's. Only point it at a list you trust.
 
-An admin approves a plugin before it runs, and changing any of its files withdraws the approval. A plugin
+An admin approves a plugin before it runs or is used, and changing any of its files withdraws the approval. A plugin
 isn't handed the server's settings or keys, **can** use the network, and runs as the same user as the server.
 
 Where the kernel has Linux's Landlock, a plugin also can't read the library or the server's key files, and can

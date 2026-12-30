@@ -114,7 +114,33 @@ paths:
   /admin/backups/check:
     post: { summary: "Check that the newest backup decrypts and is complete", responses: { "200": { description: Done } } }
   /features:
-    get: { summary: "What this server can do: kindle (available, from_address, max_mb), push, koreader (server_path), lookup, convert, paper (members can keep printed copies)", responses: { "200": { description: Features } } }
+    get: { summary: "What this server can do: kindle (available, from_address, max_mb), push, koreader (server_path), lookup, convert, paper (members can keep printed copies), browse (a Refill server is joined and you may look through it)", responses: { "200": { description: Features } } }
+  /browse/shelves:
+    get: { summary: "Shelves of books to wish for, by section: all, audiobooks, ebooks, paper, comics. 404 without a browse plugin; 403 for accounts with limits", responses: { "200": { description: "{section: [{id, title, format, source}]}" } } }
+  /browse/shelves/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get: { summary: "The books on one shelf", responses: { "200": { description: "[{ref, title, series, author, year, cover, square, comic, genre, formats}]" } } }
+  /browse/search:
+    get:
+      summary: "Find books by title, person or ISBN"
+      parameters: [{ name: q, in: query, required: true, schema: { type: string } }]
+      responses: { "200": { description: "books, and missing: the sources that didn't answer" } }
+  /browse/by:
+    get:
+      summary: "Books by one author"
+      parameters: [{ name: author, in: query, required: true, schema: { type: string } }]
+      responses: { "200": { description: "As for search" } }
+  /browse/books/{ref}:
+    parameters: [{ name: ref, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: "One book. With quick=1, only what can be told at once"
+      parameters: [{ name: quick, in: query, schema: { type: string } }]
+      responses: { "200": { description: "The book, with about, genres, editions, link and missing" } }
+  /browse/cover:
+    get:
+      summary: "A book's picture, by the cover address in a book or a wish. Works without the plugin, for wishes already made"
+      parameters: [{ name: url, in: query, required: true, schema: { type: string } }]
+      responses: { "200": { description: Picture } }
   /koreader:
     get: { summary: "Your e-reader logins: server_path and readers (device_id, name, username, last_seen_at)", responses: { "200": { description: Logins } } }
     post:

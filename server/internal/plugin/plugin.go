@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +28,11 @@ var Kinds = map[string]time.Duration{
 	"notify":   30 * time.Second,
 	"backup":   12 * time.Hour, // a first upload of a whole library is slow
 	"import":   2 * time.Hour,
+	Browse:     0, // never run
 }
+
+// Browse is the kind that is only an address and a secret: a Refill server to look for books at.
+const Browse = "browse"
 
 // Plugin is one found in the plugin folder.
 type Plugin struct {
@@ -37,6 +42,10 @@ type Plugin struct {
 	Digest string `json:"code_sha256"` // of every file in the folder
 	dir    string
 	exec   string
+
+	// where a Browse plugin's server is, and what the two share
+	URL    string `json:"-"`
+	Secret string `json:"-"`
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -73,7 +82,7 @@ func Load(folder, slug string) (p Plugin, err error) {
 	if err != nil {
 		return p, err
 	}
-	var manifest struct{ Name, Kind, Exec string }
+	var manifest struct{ Name, Kind, Exec, URL, Secret string }
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
 		return p, errors.New("there is no plugin.json")
@@ -82,7 +91,14 @@ func Load(folder, slug string) (p Plugin, err error) {
 		return p, errors.New("plugin.json can't be read")
 	}
 	if _, ok := Kinds[manifest.Kind]; !ok {
-		return p, errors.New("kind must be backup, import, metadata or notify")
+		return p, errors.New("kind must be backup, browse, import, metadata or notify")
+	}
+	if manifest.Kind == Browse {
+		u, err := url.Parse(manifest.URL)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || len(manifest.Secret) < 32 {
+			return p, errors.New("plugin.json needs a url, and a secret of at least 32 characters")
+		}
+		manifest.Exec = "plugin.json" // there is no program
 	}
 	if manifest.Name == "" || len(manifest.Name) > 100 || !filepath.IsLocal(manifest.Exec) {
 		return p, errors.New("plugin.json needs a name, and an exec naming a file in the folder")
@@ -92,7 +108,8 @@ func Load(folder, slug string) (p Plugin, err error) {
 		return p, err
 	}
 	return Plugin{Slug: slug, Name: manifest.Name, Kind: manifest.Kind, Digest: digest,
-		dir: dir, exec: filepath.Join(dir, manifest.Exec)}, nil
+		dir: dir, exec: filepath.Join(dir, manifest.Exec),
+		URL: strings.TrimRight(manifest.URL, "/"), Secret: manifest.Secret}, nil
 }
 
 // digest changes when any file in the folder does, so an approval covers exactly what was seen.

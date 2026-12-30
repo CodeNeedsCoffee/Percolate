@@ -81,7 +81,8 @@ func Catalog(ctx context.Context, address string) ([]Entry, error) {
 	}
 	out := []Entry{}
 	for _, e := range all {
-		if _, ok := Kinds[e.Kind]; ok && slugPattern.MatchString(e.Slug) && len(e.SHA256) == 64 && strings.HasPrefix(e.URL, "https://") {
+		// one that is only a server's address and secret is written by the host
+		if _, ok := Kinds[e.Kind]; ok && e.Kind != Browse && slugPattern.MatchString(e.Slug) && len(e.SHA256) == 64 && strings.HasPrefix(e.URL, "https://") {
 			out = append(out, e)
 		}
 	}

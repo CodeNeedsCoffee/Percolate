@@ -148,3 +148,28 @@ select admin_save_settings('{"backups_on": true}');
 select pg_temp.check((admin_settings() ->> 'backups_on') = 'true', 'an admin turns them on');
 select admin_save_settings('{"backups_on": false}');
 reset role;
+
+-- ---------- wishes for books found elsewhere (064) ----------
+create function pg_temp.invalid(q text, what text) returns void language plpgsql as $$
+begin
+  begin execute q; exception when check_violation then raise notice 'ok: %', what; return; end;
+  raise exception 'FAILED: %', what;
+end $$;
+set role authenticated;
+select pg_temp.login('d');
+insert into wishlist_items (user_id, title, author, format, formats, isbn, ref, year, cover)
+  values (auth.uid(), 'Found', 'An Author', 'print', '{paperback,hardcover}', '9780000000002', 'OL9W', 1999, 'https://covers.openlibrary.org/b/id/1-L.jpg');
+select pg_temp.invalid($q$ insert into wishlist_items (user_id, title, format, cover) values (auth.uid(), 'x', 'ebook', 'https://evil.example/x.jpg') $q$,
+  'a cover comes only from where books are looked up');
+select pg_temp.invalid($q$ insert into wishlist_items (user_id, title, format, cover) values (auth.uid(), 'x', 'ebook', 'https://covers.openlibrary.org@evil.example/x.jpg') $q$,
+  'nor from an address dressed up as one');
+select pg_temp.invalid($q$ insert into wishlist_items (user_id, title, format, formats) values (auth.uid(), 'x', 'ebook', '{scroll}') $q$, 'formats are the known ones');
+update wishlist_items set got_at = now() where title = 'Found';
+select pg_temp.check((select formats = '{paperback,hardcover}' and ref = 'OL9W' from wishlist_items where title = 'Found'), 'ticking it keeps the rest');
+-- what an app from before this sends
+update wishlist_items set title = 'Found', author = 'An Author', format = 'ebook' where title = 'Found';
+select pg_temp.check((select formats is null and isbn is null and ref = 'OL9W' from wishlist_items where title = 'Found'), 'another format drops the forms chosen before');
+update wishlist_items set title = 'Another' where title = 'Found';
+select pg_temp.check((select ref is null and cover is null and year is null from wishlist_items where title = 'Another'), 'another title drops the book it was');
+delete from wishlist_items where title = 'Another';
+reset role;

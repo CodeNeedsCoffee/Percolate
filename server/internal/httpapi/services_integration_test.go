@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,4 +251,67 @@ func TestConvertOnDemand(t *testing.T) {
 	if features["invite_page"] != true || features["push"] != false || features["kindle"].(map[string]any)["available"] != false {
 		t.Fatalf("%v", features)
 	}
+}
+
+func TestBrowse(t *testing.T) {
+	secret, answer := strings.Repeat("s", 32), 200
+	var asked string
+	books := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		asked = r.URL.RequestURI()
+		rw.WriteHeader(answer)
+		_, _ = rw.Write([]byte(`{"books":[{"title":"Found"}]}`))
+	}))
+	defer books.Close()
+	folder := t.TempDir()
+	w, _ := withServices(t, func(c *config.Config) { c.PluginDir = folder })
+	reader, child := id(530), id(531)
+	w.person(w.admin, "admin_t", false)
+	w.exec(`insert into private.staff values ($1) on conflict do nothing`, w.admin)
+	w.person(reader, "browse_reader", false)
+	w.person(child, "browse_child", false)
+	w.exec(`insert into public.account_limits (user_id, guardian_id) values ($1, $2)`, child, reader)
+	may := func(user string) any { return w.json("GET", "/api/v1/features", user, nil, 200)["browse"] }
+
+	dir := filepath.Join(folder, "refill")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"Refill","kind":"browse","url":"` + books.URL + `","secret":"` + secret + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	admin := map[string]string{"Authorization": "Bearer " + tokenAt(t, w.admin, "aal2")}
+	_, _, data := w.call("GET", "/api/v1/admin/plugins", "", nil, admin)
+	if bytes.Contains(data, []byte(secret)) {
+		t.Fatal("the admin page is told the secret")
+	}
+	var list struct{ Plugins []map[string]any }
+	if err := json.Unmarshal(data, &list); err != nil || len(list.Plugins) == 0 || list.Plugins[0]["slug"] != "refill" {
+		t.Fatalf("%s", data) // listed by slug, before those of other tests
+	}
+	if may(reader) != false {
+		t.Fatal("offered before an admin approved it")
+	}
+	w.json("GET", "/api/v1/browse/search?q=dune", reader, nil, 404)
+	body, _ := json.Marshal(map[string]any{"approved": true, "code_sha256": list.Plugins[0]["code_sha256"]})
+	if code, _, data := w.call("PUT", "/api/v1/admin/plugins/refill", "", bytes.NewReader(body), admin); code != 200 {
+		t.Fatalf("approve: %d %s", code, data)
+	}
+
+	if may(reader) != true || may(child) != false {
+		t.Fatal("offered to the wrong people")
+	}
+	w.json("GET", "/api/v1/browse/search?q=dune", child, nil, 403)
+	if n := len(w.json("GET", "/api/v1/browse/search?q=a%26b&x=1", reader, nil, 200)["books"].([]any)); n != 1 || asked != "/api/v1/search?q=a%26b" {
+		t.Fatal(n, asked)
+	}
+	w.json("GET", "/api/v1/browse/books/..%2Fpeople", reader, nil, 200)
+	if asked != "/api/v1/books/..%2Fpeople?quick=" {
+		t.Fatal("reached another address: " + asked)
+	}
+	answer = 404
+	w.json("GET", "/api/v1/browse/books/OL9W", reader, nil, 404)
+	answer = 401 // the servers' secrets differ, which isn't the reader's sign-in
+	w.json("GET", "/api/v1/browse/shelves", reader, nil, 502)
+	w.json("GET", "/api/v1/browse/cover?url=http://localhost/x", reader, nil, 404)
 }

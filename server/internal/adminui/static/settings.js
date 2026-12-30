@@ -45,7 +45,7 @@ pages.Settings = async () => {
     ]),
     h2('Plugins'), addons && !addons.confined ? note('This server can’t fence plugins in. An approved plugin can read and change your books and read the server’s Firebase key file, so approve only ones you trust.') : null,
     addons ? list(addons.plugins.map(p => tagged(p.approved ? 'ok' : 'warn', p.approved ? 'On' : 'Waiting', row(p.name,
-      [`${PLUGINS[p.kind] || capital(p.kind)}. ${p.approved ? 'Approved' : 'Not running until you approve it'}`, `${addons.confined ? 'It can use the network' : 'It has the server’s access to files and the network'}. Fingerprint ${p.code_sha256.slice(0, 12)}`],
+      [`${PLUGINS[p.kind] || capital(p.kind)}. ${p.approved ? 'Approved' : 'Not running until you approve it'}`, `${p.kind === 'browse' ? 'It is only an address, not a program' : addons.confined ? 'It can use the network' : 'It has the server’s access to files and the network'}. Fingerprint ${p.code_sha256.slice(0, 12)}`],
       p.approved && p.kind === 'import' ? button('Run', async () => { await api(`/admin/plugins/${p.slug}/run`, {}); toast('Added to the queue. It starts within a minute.'); }) : null,
       // approval is for exactly the files listed, so a changed plugin asks again
       p.approved ? button('Withdraw', approve(p, false)) : careful('Approve', `Let ${p.name} run?`, approve(p, true), addons.confined
@@ -55,7 +55,7 @@ pages.Settings = async () => {
     catalogSection()];
 };
 
-const PLUGINS = { backup: 'Copies backups elsewhere', import: 'Imports books', metadata: 'Finds book details', notify: 'Sends notices' };
+const PLUGINS = { backup: 'Copies backups elsewhere', browse: 'Finds books to wish for on a Refill server', import: 'Imports books', metadata: 'Finds book details', notify: 'Sends notices' };
 const approve = (p, approved) => after(() => api('/admin/plugins/' + p.slug, { approved, code_sha256: p.code_sha256 }, 'PUT'));
 
 // plugins the host's chosen catalog offers

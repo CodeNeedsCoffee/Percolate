@@ -2,9 +2,11 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -106,5 +108,34 @@ func TestTooSlow(t *testing.T) {
 	defer cancel()
 	if err := runner().Run(ctx, p, nil, nil, t.TempDir()); err == nil {
 		t.Fatal("not stopped")
+	}
+}
+
+func TestBrowseIsOnlySettings(t *testing.T) {
+	folder := t.TempDir()
+	dir := filepath.Join(folder, "refill")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.Repeat("s", 32)
+	for manifest, want := range map[string]bool{
+		`{"name":"R","kind":"browse","url":"http://refill:8096/","secret":"` + secret + `"}`: true,
+		`{"name":"R","kind":"browse","url":"http://refill:8096","secret":"short"}`:           false,
+		`{"name":"R","kind":"browse","url":"file:///etc","secret":"` + secret + `"}`:         false,
+		`{"name":"R","kind":"browse","secret":"` + secret + `"}`:                             false,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p, err := Load(folder, "refill")
+		if (err == nil) != want {
+			t.Errorf("%s: %v", manifest, err)
+		}
+		if want && (p.URL != "http://refill:8096" || p.Secret != secret) {
+			t.Errorf("%+v", p)
+		}
+		if told, _ := json.Marshal(p); strings.Contains(string(told), secret) {
+			t.Error("the secret is told")
+		}
 	}
 }
