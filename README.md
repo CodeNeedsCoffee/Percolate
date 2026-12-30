@@ -110,6 +110,10 @@ Off until you set them up; the app shows the buttons only on a server that has t
 invite: an Apple or Google account that was never invited gets nothing. An existing member is matched by email
 address, so someone who hides their email from Apple has to use the emailed code.
 
+The admin page shows which of these each member has linked, and can unlink one, which also signs the member
+out. An account with the member's sign-in email links again the next time it is used, so to keep someone out,
+disable them instead.
+
 The callback address both providers ask for is `<your sign-in address>/auth/v1/callback`, where the sign-in
 address is `API_URL` (or your Supabase project's URL).
 

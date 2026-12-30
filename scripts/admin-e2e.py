@@ -188,6 +188,17 @@ check(sql(f"select private.disabled('{member}')") == "t" if sql("select to_regpr
 rpc("admin_set_disabled", {"p_user": member, "p_disabled": False})
 device = sql(f"insert into public.devices (user_id, name, platform) values ('{member}', 'Phone', 'android') returning id")
 rpc("admin_remove_device", {"p_device": device})
+# a linked Google account, as the sign-in service records one
+sql(f"""insert into auth.identities (user_id, provider, provider_id, identity_data)
+    values ('{member}', 'google', 'g-{member}', '{{"sub": "g-{member}", "email": "{member_email}"}}')""")
+linked = next(m for m in rpc("admin_members") if m["id"] == member)["sign_ins"]
+check([x["provider"] for x in linked] == ["google"], "a linked sign-in is listed", linked)
+refused("admin_unlink_sign_in", {"p_user": member, "p_provider": "google"})
+rpc("admin_unlink_sign_in", {"p_user": member, "p_provider": "google"})
+check(sql(f"select count(*) from auth.identities where user_id = '{member}' and provider = 'google'") == "0", "the sign-in is unlinked")
+status, out = call("GET", f"{SUPA}/auth/v1/admin/users/{member}", env["service"])
+check(status == 200 and "google" not in [i["provider"] for i in out.get("identities") or []], "the sign-in service agrees", out)
+check(sql("select has_table_privilege('postgres', 'auth.identities', 'delete')") == "t", "a hosted project's role may unlink")
 rpc("admin_sign_out", {"p_user": member})
 send("POST", f"/admin/members/{member}/sign-in-email", {})
 send("POST", f"/admin/members/{member}/reset-factor", {})

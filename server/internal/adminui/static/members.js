@@ -66,6 +66,7 @@ function permissions(m) {
   return c;
 }
 
+const PROVIDERS = { google: 'Google', apple: 'Apple' };
 const PLATFORMS = { ios: 'iPhone or iPad', android: 'Android', web: 'Web', koreader: 'KOReader', other: 'Other device' };
 // one member, with everything that can be done to them
 async function member(id) {
@@ -97,6 +98,12 @@ async function member(id) {
   const actions = [];
   if (!m.child) {
     actions.push(row('Sign-in email', 'Sends them a code at ' + m.email, button('Send', () => act(() => api(`/admin/members/${id}/sign-in-email`, {}), 'Sent'))));
+  }
+  for (const s of m.sign_ins) {
+    const by = PROVIDERS[s.provider] || s.provider;
+    actions.push(row(by + ' sign-in', `Linked${s.email ? ' to ' + s.email : ''}, last used ${when(s.last_used)}`,
+      danger('Unlink', `Unlink ${by} from ${m.display_name}?`, () => act(() => rpc('admin_unlink_sign_in', { p_user: id, p_provider: s.provider }), 'Unlinked'),
+        `${mine ? 'That’s you: this page will ask you to sign in again. ' : 'They are signed out everywhere. '}They can still use an emailed code. Signing in with a ${by} account that has their sign-in email links it again.`)));
   }
   actions.push(row('Sign out everywhere', 'Every device has to sign in again', danger('Sign out', `Sign ${m.display_name} out everywhere?`, () => act(() => rpc('admin_sign_out', { p_user: id }), 'Signed out'), mine ? 'That’s you: this page will ask you to sign in again too.' : 'Every device has to sign in again.')));
   if (!mine) {

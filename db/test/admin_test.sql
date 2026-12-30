@@ -10,6 +10,11 @@ insert into account_limits (user_id, guardian_id, max_age) values
 insert into books (id, work_id, owner_id, title, duration_ms)
   values ('20000000-0000-0000-0002-00000000000b', null, '00000000-0000-0000-0002-00000000000b', 'Zebra Tales', 9000);
 insert into auth.sessions (user_id) values ('00000000-0000-0000-0002-00000000000c');
+insert into auth.identities (user_id, provider, provider_id, identity_data) values
+ ('00000000-0000-0000-0002-00000000000c', 'email', 'c-email', '{}'),
+ ('00000000-0000-0000-0002-00000000000c', 'google', 'c-google', '{"email": "c@example.com"}');
+update auth.users set raw_app_meta_data = '{"provider": "google", "providers": ["email", "google"]}'
+  where id = '00000000-0000-0000-0002-00000000000c';
 
 create function pg_temp.uid(who text) returns uuid language sql as $$ select ('00000000-0000-0000-0002-00000000000'||who)::uuid $$;
 create function pg_temp.login(who text, level text default 'aal2') returns void language sql as $$
@@ -31,6 +36,7 @@ select pg_temp.login('b');
 select pg_temp.check(not admin_check(), 'a member is told they are no admin');
 select pg_temp.fails('select admin_members()', '42501', 'a member cannot list members');
 select pg_temp.fails('select admin_books()', '42501', 'a member cannot list every book');
+select pg_temp.fails($q$select admin_unlink_sign_in(pg_temp.uid('c'), 'google')$q$, '42501', 'a member cannot unlink a sign-in');
 select pg_temp.fails($q$select admin_set_admin(auth.uid(), true)$q$, '42501', 'a member cannot make themselves admin');
 select pg_temp.fails($q$select private.audit('forged')$q$, '42501', 'the audit log cannot be written directly');
 select pg_temp.login('a', 'aal1');
@@ -61,6 +67,22 @@ select pg_temp.login('c');
 select pg_temp.check((select count(*) from profiles) = 0, 'a disabled member sees nothing');
 select pg_temp.login('a');
 select admin_set_disabled(pg_temp.uid('c'), false);
+reset role;
+insert into auth.sessions (user_id) values (pg_temp.uid('c'));
+set role authenticated;
+select pg_temp.check((select m -> 'sign_ins' from jsonb_array_elements(admin_members()) m where m ->> 'id' = pg_temp.uid('c')::text)
+  @> '[{"provider":"google","email":"c@example.com"}]', 'an admin sees a linked sign-in');
+select pg_temp.check((select jsonb_array_length(m -> 'sign_ins') from jsonb_array_elements(admin_members()) m
+  where m ->> 'id' = pg_temp.uid('c')::text) = 1, 'the emailed code is not listed as one');
+select pg_temp.fails($q$select admin_unlink_sign_in(pg_temp.uid('c'), 'email')$q$, '22023', 'the emailed code cannot be unlinked');
+select pg_temp.fails($q$select admin_unlink_sign_in(pg_temp.uid('c'), 'apple')$q$, 'P0002', 'what is not linked cannot be unlinked');
+select admin_unlink_sign_in(pg_temp.uid('c'), 'google');
+reset role;
+select pg_temp.check((select string_agg(provider, ',') from auth.identities where user_id = pg_temp.uid('c')) = 'email', 'the sign-in is unlinked');
+select pg_temp.check((select raw_app_meta_data from auth.users where id = pg_temp.uid('c'))
+  = '{"provider": "email", "providers": ["email"]}'::jsonb, 'the account no longer says it uses it');
+select pg_temp.check(not exists (select 1 from auth.sessions where user_id = pg_temp.uid('c')), 'unlinking signs them out');
+set role authenticated;
 reset role;
 select pg_temp.check(not exists (select 1 from auth.sessions where user_id = pg_temp.uid('c')), 'disabling signs them out');
 set role authenticated;

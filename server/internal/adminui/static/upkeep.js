@@ -161,7 +161,7 @@ pages.Updates = async () => {
 // ---------- the machine ----------
 const DID = {
   'admin.added': 'Made an admin', 'admin.removed': 'Took admin away', 'member.disabled': 'Disabled a member', 'member.enabled': 'Enabled a member',
-  'member.signed_out': 'Signed a member out everywhere', 'member.storage': 'Changed a storage limit', 'member.factor_reset': 'Reset two-factor',
+  'member.signed_out': 'Signed a member out everywhere', 'member.unlinked': 'Unlinked a Google or Apple sign-in', 'member.storage': 'Changed a storage limit', 'member.factor_reset': 'Reset two-factor',
   'member.removed': 'Removed a member', 'member.sign_in_sent': 'Sent a sign-in email', 'device.removed': 'Removed a device', 'koreader.revoked': 'Revoked a KOReader login',
   'book.edited': 'Edited a book', 'book.chapters': 'Changed chapters', 'book.joined': 'Joined editions', 'book.split': 'Separated an edition',
   'book.deleted': 'Deleted a book', 'book.restored': 'Restored a book', 'names.renamed': 'Renamed an author, series or tag', 'release.added': 'Added a release',
