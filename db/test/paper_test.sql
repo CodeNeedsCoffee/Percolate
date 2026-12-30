@@ -201,3 +201,14 @@ select pg_temp.check((select work_id <> current_setting('test.shared')::uuid fro
 select pg_temp.login('c');
 select pg_temp.denied($q$ select set_paper_story(pg_temp.book(1)) $q$, 'but not somebody else''s');
 reset role;
+
+-- ---------- the main copy (066) ----------
+set role authenticated;
+select pg_temp.login('b');
+select set_main_copy(pg_temp.book(1));
+select pg_temp.check((select b->>'preferred_at' is not null from jsonb_array_elements(my_books()) b where b->>'id' = pg_temp.book(1)::text), 'the main copy is said with the books');
+select pg_temp.login('c');
+select pg_temp.denied($q$ select set_main_copy(pg_temp.book(1)) $q$, 'only its owner or an admin chooses it');
+select pg_temp.login('a');
+select set_main_copy(pg_temp.book(1));
+reset role;
