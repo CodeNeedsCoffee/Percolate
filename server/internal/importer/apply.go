@@ -186,7 +186,8 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 	// join editions into one story: same identifier, or same title and first author
 	if work == "" {
 		err = tx.QueryRow(ctx, `select b.work_id::text from public.books b where b.owner_id = $1 and b.work_id is not null and (
-			($2 <> '' and b.isbn = $2) or ($3 <> '' and b.asin = $3) or (lower(b.title) = lower($4) and exists (
+			($2 <> '' and b.isbn = $2) or ($3 <> '' and b.asin = $3) or (
+			lower(regexp_replace(b.title, '\s*[([](un)?abridged[])]', '', 'i')) = lower(regexp_replace($4, '\s*[([](un)?abridged[])]', '', 'i')) and exists (
 				select 1 from public.book_people bp join public.people p on p.id = bp.person_id
 				where bp.book_id = b.id and bp.role = 'author' and lower(p.name) = lower($5)))) limit 1`,
 			owner, isbn, asin, d.Title, author).Scan(&work)

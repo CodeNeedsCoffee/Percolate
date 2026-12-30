@@ -190,3 +190,14 @@ select pg_temp.check((select count(*) = 0 from progress_shares where user_id = a
 update manual_progress set percent = 55, updated_at = clock_timestamp() where user_id = auth.uid();
 select pg_temp.check((select count(*) = 1 from books where owner_id = auth.uid()), 'the next one moves the same copy');
 reset role;
+
+-- ---------- joining copies that aren't paper (065) ----------
+set role authenticated;
+select pg_temp.login('b');
+select set_paper_story(pg_temp.book(2), pg_temp.book(1));
+select pg_temp.check((select work_id = current_setting('test.shared')::uuid from books where id = pg_temp.book(2)), 'any book of mine can be joined to another');
+select set_paper_story(pg_temp.book(2));
+select pg_temp.check((select work_id <> current_setting('test.shared')::uuid from books where id = pg_temp.book(2)), 'and separated');
+select pg_temp.login('c');
+select pg_temp.denied($q$ select set_paper_story(pg_temp.book(1)) $q$, 'but not somebody else''s');
+reset role;
