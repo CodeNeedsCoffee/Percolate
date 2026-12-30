@@ -260,3 +260,16 @@ select pg_temp.check((select circle_needs_share('30000000-0000-0000-0042-0000000
 select pg_temp.check((select share_circle_progress('30000000-0000-0000-0042-000000000001') = 1), 'sharing covers the rest of the series');
 select pg_temp.check((select count(*) = 2 from group_books where group_id = '30000000-0000-0000-0042-000000000001'), 'a circle holds both books');
 reset role;
+
+-- ---------- my place shown to all friends (060) ----------
+reset role;
+delete from progress_shares where user_id = pg_temp.uid('c');
+set role authenticated;
+select pg_temp.login('c');
+insert into progress_friend_shares (user_id, book_id) values (pg_temp.uid('c'), '20000000-0000-0000-0042-000000000058');
+select pg_temp.login('b');
+select pg_temp.check((select count(*) = 1 from progress where user_id = pg_temp.uid('c') and book_id = '20000000-0000-0000-0042-000000000058'), 'a friend sees the place');
+select pg_temp.check((select count(*) = 0 from progress_friend_shares), 'but not my sharing choices');
+select pg_temp.login('d');
+select pg_temp.check((select count(*) = 0 from progress where user_id = pg_temp.uid('c')), 'a stranger still sees nothing');
+reset role;
