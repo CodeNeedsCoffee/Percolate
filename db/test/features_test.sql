@@ -247,3 +247,16 @@ select pg_temp.login('b');
 select pg_temp.check((select count(*) = 1 from places(array['40000000-0000-0000-0042-000000000058']::uuid[], array[pg_temp.uid('c')])
   where position_ms = 3600000 and duration_ms = 7200000 and percent = 50 and medium = 'audio'), 'the circle sees how far in');
 reset role;
+
+-- ---------- several books in a circle (059) ----------
+insert into works (id, title) values ('40000000-0000-0000-0042-000000000059','Nudge book two');
+insert into books (id, owner_id, title, work_id, visibility) values
+  ('20000000-0000-0000-0042-000000000059','00000000-0000-0000-0042-00000000000c','Nudge book two','40000000-0000-0000-0042-000000000059','public');
+set role authenticated;
+select pg_temp.login('b');
+insert into group_books (group_id, work_id, position) values ('30000000-0000-0000-0042-000000000001','40000000-0000-0000-0042-000000000059', 1);
+select pg_temp.login('c');
+select pg_temp.check((select circle_needs_share('30000000-0000-0000-0042-000000000001')), 'a new book in the series is asked about');
+select pg_temp.check((select share_circle_progress('30000000-0000-0000-0042-000000000001') = 1), 'sharing covers the rest of the series');
+select pg_temp.check((select count(*) = 2 from group_books where group_id = '30000000-0000-0000-0042-000000000001'), 'a circle holds both books');
+reset role;
