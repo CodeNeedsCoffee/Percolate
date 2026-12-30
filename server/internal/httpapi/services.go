@@ -35,6 +35,9 @@ func (a *api) serviceRoutes(mux *http.ServeMux, c config.Config, bg *worker.Work
 	a.readerRoutes(mux)
 	mux.HandleFunc("GET /api/v1/features", a.member(a.features))
 	mux.HandleFunc("GET /api/v1/books/{id}/lookup", a.member(a.lookup))
+	mux.HandleFunc("GET /api/v1/lookup", a.member(a.lookupTitle))
+	mux.HandleFunc("GET /api/v1/lookup/covers/{cover}", a.member(a.lookupCover))
+	mux.HandleFunc("PUT /api/v1/books/{id}/cover", a.member(a.setPaperCover))
 	mux.HandleFunc("GET /api/v1/lookup/works/{work}", a.member(a.lookupWork))
 	mux.HandleFunc("PUT /api/v1/books/{id}/details", a.member(a.setDetails))
 	mux.HandleFunc("POST /api/v1/files/{id}/convert", a.member(a.convertFile))
@@ -62,6 +65,8 @@ func (a *api) features(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 		"convert":  a.services.worker != nil,
 		// invite messages can link to <server>/invite#CODE
 		"invite_page": true,
+		// members can keep their own printed copies
+		"paper": true,
 	})
 }
 

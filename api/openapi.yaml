@@ -66,6 +66,7 @@ paths:
   /books/{id}/cover:
     parameters: [{ $ref: "#/components/parameters/id" }]
     get: { summary: Cover image, responses: { "200": { description: Image } } }
+    put: { summary: "Give your own paper book an Open Library cover. Send {openlibrary_cover}.", responses: { "200": { description: Saved } } }
   /uploads:
     post: { summary: Start a resumable upload, responses: { "201": { description: Upload made } } }
   /uploads/{id}:
@@ -113,7 +114,7 @@ paths:
   /admin/backups/check:
     post: { summary: "Check that the newest backup decrypts and is complete", responses: { "200": { description: Done } } }
   /features:
-    get: { summary: "What this server can do: kindle (available, from_address, max_mb), push, koreader (server_path), lookup, convert", responses: { "200": { description: Features } } }
+    get: { summary: "What this server can do: kindle (available, from_address, max_mb), push, koreader (server_path), lookup, convert, paper (members can keep printed copies)", responses: { "200": { description: Features } } }
   /koreader:
     get: { summary: "Your e-reader logins: server_path and readers (device_id, name, username, last_seen_at)", responses: { "200": { description: Logins } } }
     post:
@@ -127,6 +128,17 @@ paths:
     get:
       summary: "Possible details for a book (uploader or admin). Optional title, author, isbn to search for instead."
       responses: { "200": { description: "results (source, id, title, subtitle, authors, year, isbn, cover_url, description), problems" } }
+  /lookup:
+    get:
+      summary: "Find a printed book by title (and author) or by isbn. Refused for accounts with limits."
+      parameters:
+        - { name: title, in: query, schema: { type: string } }
+        - { name: author, in: query, schema: { type: string } }
+        - { name: isbn, in: query, schema: { type: string } }
+      responses: { "200": { description: "results (as for a book's lookup, with pages and cover_id), problems" }, "403": { description: An account with limits } }
+  /lookup/covers/{cover}:
+    parameters: [{ name: cover, in: path, required: true, schema: { type: integer } }]
+    get: { summary: "A result's picture, by its cover_id", responses: { "200": { description: Picture } } }
   /lookup/works/{work}:
     parameters: [{ name: work, in: path, required: true, schema: { type: string } }]
     get: { summary: "An Open Library result's description", responses: { "200": { description: description } } }

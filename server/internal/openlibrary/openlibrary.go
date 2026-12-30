@@ -20,6 +20,9 @@ import (
 // Address is where new clients look. Tests point it elsewhere.
 var Address = "https://openlibrary.org"
 
+// Covers is where pictures come from. Tests point it elsewhere.
+var Covers = "https://covers.openlibrary.org"
+
 // Book is one possible match.
 type Book struct {
 	Source      string   `json:"source"`
@@ -30,6 +33,8 @@ type Book struct {
 	Year        int      `json:"year,omitempty"`
 	ISBN        string   `json:"isbn,omitempty"`
 	Cover       string   `json:"cover_url,omitempty"`
+	CoverID     int64    `json:"cover_id,omitempty"` // for asking this server for the picture instead
+	Pages       int      `json:"pages,omitempty"`    // typical of its printed editions
 	Description string   `json:"description,omitempty"`
 }
 
@@ -123,7 +128,7 @@ func ISBN(s string) string {
 
 // Search looks by ISBN if there is one, otherwise by title and author.
 func (c *Client) Search(ctx context.Context, isbn, title, author string) ([]Book, error) {
-	q := url.Values{"limit": {"5"}, "fields": {"key,title,subtitle,author_name,first_publish_year,isbn,cover_i"}}
+	q := url.Values{"limit": {"5"}, "fields": {"key,title,subtitle,author_name,first_publish_year,isbn,cover_i,number_of_pages_median"}}
 	if isbn = ISBN(isbn); isbn != "" {
 		q.Set("isbn", isbn)
 	} else {
@@ -141,6 +146,7 @@ func (c *Client) Search(ctx context.Context, isbn, title, author string) ([]Book
 			Year     int      `json:"first_publish_year"`
 			ISBN     []string `json:"isbn"`
 			Cover    int64    `json:"cover_i"`
+			Pages    int      `json:"number_of_pages_median"`
 		} `json:"docs"`
 	}
 	if err := c.get(ctx, "/search.json?"+q.Encode(), &res); err != nil {
@@ -149,18 +155,57 @@ func (c *Client) Search(ctx context.Context, isbn, title, author string) ([]Book
 	books := []Book{}
 	for _, d := range res.Docs {
 		b := Book{Source: "openlibrary", ID: strings.TrimPrefix(d.Key, "/works/"), Title: d.Title,
-			Subtitle: d.Subtitle, Authors: d.Authors, Year: d.Year, ISBN: isbn}
+			Subtitle: d.Subtitle, Authors: d.Authors, Year: d.Year, ISBN: isbn, Pages: d.Pages}
 		for _, n := range d.ISBN {
 			if b.ISBN == "" && len(n) == 13 {
 				b.ISBN = ISBN(n)
 			}
 		}
 		if d.Cover > 0 {
+			b.CoverID = d.Cover
 			b.Cover = "https://covers.openlibrary.org/b/id/" + strconv.FormatInt(d.Cover, 10) + "-L.jpg"
 		}
 		books = append(books, b)
 	}
 	return books, nil
+}
+
+// Picture fetches a cover by its number: size M to look at, L to keep. Asking for covers by number
+// isn't rationed, so it doesn't wait its turn. The caller checks that it really is a picture.
+func (c *Client) Picture(ctx context.Context, id int64, size string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		Covers+"/b/id/"+strconv.FormatInt(id, 10)+"-"+size+".jpg?default=false", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", c.Agent)
+	pictures := http.Client{Timeout: c.HTTP.Timeout, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		// they keep most covers at the Internet Archive, and nowhere else
+		if len(via) > 5 || !theirs(r.URL.Hostname()) {
+			return errors.New("a cover led somewhere unexpected")
+		}
+		return nil
+	}}
+	res, err := pictures.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("could not reach Open Library: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Open Library answered %d", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("the cover is too big")
+	}
+	return data, nil
+}
+
+func theirs(host string) bool {
+	return host == "archive.org" || strings.HasSuffix(host, ".archive.org") || strings.HasSuffix(host, ".openlibrary.org")
 }
 
 var workID = regexp.MustCompile(`^OL[0-9]+W$`)

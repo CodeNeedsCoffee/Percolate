@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -47,6 +48,12 @@ func (a *api) setCover(w http.ResponseWriter, r *http.Request, u auth.User) {
 		writeError(w, err)
 		return
 	}
+	a.keepCover(w, r, u, data, a.store.SetCover)
+}
+
+// keepCover stores the picture and has save make it the book's.
+func (a *api) keepCover(w http.ResponseWriter, r *http.Request, u auth.User, data []byte,
+	save func(ctx context.Context, u auth.User, book, key, mime string, size int) error) {
 	// judged by what is in it, not by what it is called
 	mime := http.DetectContentType(data)
 	ext, ok := coverTypes[mime]
@@ -60,7 +67,7 @@ func (a *api) setCover(w http.ResponseWriter, r *http.Request, u auth.User) {
 		writeError(w, err)
 		return
 	}
-	if err := a.store.SetCover(r.Context(), u, book, key, mime, len(data)); err != nil {
+	if err := save(r.Context(), u, book, key, mime, len(data)); err != nil {
 		_ = a.library.Remove(key)
 		writeError(w, err)
 		return

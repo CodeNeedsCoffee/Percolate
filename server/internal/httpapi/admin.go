@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
+	"github.com/CodeNeedsCoffee/Percolate/server/internal/store"
 )
 
 // throttle allows a few attempts per key, for codes that could be guessed.
@@ -18,7 +20,10 @@ type throttle struct {
 	m  map[string][]time.Time
 }
 
-func (t *throttle) allow(key string) bool {
+// allow is for things done rarely: ten in ten minutes.
+func (t *throttle) allow(key string) bool { return t.upTo(key, 10) }
+
+func (t *throttle) upTo(key string, most int) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	cut := time.Now().Add(-10 * time.Minute)
@@ -33,7 +38,7 @@ func (t *throttle) allow(key string) bool {
 			recent = append(recent, at)
 		}
 	}
-	if len(recent) >= 10 {
+	if len(recent) >= most {
 		t.m[key] = recent
 		return false
 	}
@@ -231,6 +236,10 @@ func (a *api) queueJob(w http.ResponseWriter, r *http.Request, u auth.User) {
 
 func (a *api) cover(w http.ResponseWriter, r *http.Request, u auth.User) {
 	_, files, err := a.store.BookFiles(r.Context(), u, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		// a paper book on a shelf they can see shows its cover, though nobody but its owner has it
+		files, err = a.store.PaperCover(r.Context(), u, r.PathValue("id"))
+	}
 	if err != nil {
 		writeError(w, err)
 		return

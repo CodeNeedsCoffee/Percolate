@@ -120,6 +120,34 @@ func (s *Store) BookFiles(ctx context.Context, u auth.User, book string) (access
 	return access, files, err
 }
 
+// PaperCover is the cover of someone else's paper book, for whoever may see it on a shelf.
+func (s *Store) PaperCover(ctx context.Context, u auth.User, book string) ([]File, error) {
+	var shown bool
+	if err := s.asUser(ctx, u, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `select public.paper_shown($1)`, book).Scan(&shown)
+	}); err != nil {
+		return nil, err
+	}
+	if !shown {
+		return nil, ErrNotFound
+	}
+	key, mime, err := s.Cover(ctx, book)
+	return []File{{Kind: "cover", Key: key, Mime: mime}}, err
+}
+
+// OwnsPaper says whether the book is a paper copy of this person's.
+func (s *Store) OwnsPaper(ctx context.Context, user, book string) (ok bool, err error) {
+	err = s.pool.QueryRow(ctx, `select exists (select 1 from public.books
+		where id::text = $1 and owner_id = $2 and is_paper and deleted_at is null)`, book, user).Scan(&ok)
+	return ok, err
+}
+
+// Limited says whether someone else decides what this account may see.
+func (s *Store) Limited(ctx context.Context, user string) (limited bool, err error) {
+	err = s.pool.QueryRow(ctx, `select exists (select 1 from public.account_limits where user_id = $1)`, user).Scan(&limited)
+	return limited, err
+}
+
 // ReadableFile returns a file only if the user may read its book right now.
 func (s *Store) ReadableFile(ctx context.Context, u auth.User, file string) (f File, err error) {
 	err = s.asUser(ctx, u, func(tx pgx.Tx) error {
@@ -214,7 +242,7 @@ func (s *Store) AddFile(ctx context.Context, book string, n NewUpload) error {
 func (s *Store) OwnsBook(ctx context.Context, user, book string) (bool, error) {
 	var ok bool
 	err := s.pool.QueryRow(ctx, `select exists (select 1 from public.books
-		where id::text = $1 and owner_id = $2 and deleted_at is null)`, book, user).Scan(&ok)
+		where id::text = $1 and owner_id = $2 and deleted_at is null and not is_paper)`, book, user).Scan(&ok)
 	return ok, err
 }
 
@@ -307,7 +335,7 @@ func (s *Store) Overview(ctx context.Context, u auth.User) (map[string]any, erro
 		'failed_jobs', (select count(*) from public.jobs where status = 'failed' and error is distinct from 'cancelled' and detail ->> 'dismissed' is null and created_at > now() - interval '7 days'),
 		'duplicates', (select count(*) from private.duplicate_sets()),
 		'open_reports', (select count(*) from public.reports where resolved_at is null),
-		'books', (select count(*) from public.books where deleted_at is null),
+		'books', (select count(*) from public.books where deleted_at is null and not is_paper),
 		'members', (select count(*) from public.profiles),
 		'last_backup', (select max(finished_at) from public.jobs where kind = 'backup' and status = 'done'),
 		'jobs', coalesce((select jsonb_agg(j) from (select id, kind, status, error, created_at, detail from public.jobs order by created_at desc limit 20) j), '[]'))`).Scan(&raw)
@@ -501,12 +529,22 @@ func (s *Store) Cover(ctx context.Context, book string) (key, mime string, err e
 // SetCover makes the file at key the book's only cover. The old picture is deleted later by
 // the same clean-up that handles any removed file.
 func (s *Store) SetCover(ctx context.Context, u auth.User, book, key, mime string, size int) error {
+	return s.putCover(ctx, u, book, key, mime, size, false)
+}
+
+// SetPaperCover does the same for someone's own paper book.
+func (s *Store) SetPaperCover(ctx context.Context, u auth.User, book, key, mime string, size int) error {
+	return s.putCover(ctx, u, book, key, mime, size, true)
+}
+
+func (s *Store) putCover(ctx context.Context, u auth.User, book, key, mime string, size int, paper bool) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := tx.QueryRow(ctx, `select id::text from public.books where id = $1 for update`, book).Scan(new(string)); err != nil {
+	if err := tx.QueryRow(ctx, `select id::text from public.books
+		where id = $1 and (not $2 or is_paper and owner_id = $3 and deleted_at is null) for update`, book, paper, u.ID).Scan(new(string)); err != nil {
 		return translate(err)
 	}
 	if _, err := tx.Exec(ctx, `delete from public.media_files where book_id = $1 and kind = 'cover'`, book); err != nil {
@@ -516,8 +554,10 @@ func (s *Store) SetCover(ctx context.Context, u auth.User, book, key, mime strin
 		values ($1, 'cover', $2, $3, $4)`, book, key, mime, size); err != nil {
 		return translate(err)
 	}
-	if _, err := tx.Exec(ctx, `insert into private.audit_log (actor, action, subject) values ($1, 'book.cover', $2)`, u.ID, book); err != nil {
-		return translate(err)
+	if !paper { // the log is of what admins do
+		if _, err := tx.Exec(ctx, `insert into private.audit_log (actor, action, subject) values ($1, 'book.cover', $2)`, u.ID, book); err != nil {
+			return translate(err)
+		}
 	}
 	return translate(tx.Commit(ctx))
 }
