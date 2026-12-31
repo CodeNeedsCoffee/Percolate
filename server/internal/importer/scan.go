@@ -119,6 +119,30 @@ func Scan(src fs.FS) ([]Item, error) {
 	return out, nil
 }
 
+// Gather takes everything under src as one book, however its folders are laid out.
+func Gather(src fs.FS) (Item, error) {
+	found, err := Scan(src)
+	it := Item{Dir: ".", Key: "."}
+	for _, f := range found {
+		it.Audio = append(it.Audio, f.Audio...)
+		it.Ebooks = append(it.Ebooks, f.Ebooks...)
+	}
+	sort.SliceStable(it.Audio, func(a, b int) bool { return naturalLess(it.Audio[a], it.Audio[b]) })
+	sort.SliceStable(it.Ebooks, func(a, b int) bool {
+		return ebookRank[strings.ToLower(path.Ext(it.Ebooks[a]))] < ebookRank[strings.ToLower(path.Ext(it.Ebooks[b]))]
+	})
+	_ = fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
+		switch ext := strings.ToLower(path.Ext(p)); ext {
+		case ".jpg", ".jpeg", ".png", ".webp":
+			if err == nil && !d.IsDir() && (it.Cover == "" || strings.HasPrefix(strings.ToLower(d.Name()), "cover")) {
+				it.Cover = p
+			}
+		}
+		return nil
+	})
+	return it, err
+}
+
 // A library folder is a top-level folder that holds other folders as well as any loose files.
 func isLibraryRoot(src fs.FS, dir string) bool {
 	if strings.Contains(dir, "/") {

@@ -139,6 +139,8 @@ func text(event string, data map[string]any) string {
 		return "Announced: " + title
 	case "release.out":
 		return "Out now: " + title
+	case "wish.filled":
+		return "From your wish list: " + title + " is here"
 	case "server.down":
 		return "Your server has stopped answering"
 	case "rating.suggested":

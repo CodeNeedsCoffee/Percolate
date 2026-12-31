@@ -246,11 +246,14 @@ type PluginRecord struct {
 	Approved bool   `json:"approved"`
 	// Scopes is what a service plugin may ask this server for.
 	Scopes []string `json:"scopes"`
+	// BooksTo names the account that a plugin with the books scope adds to.
+	BooksTo string `json:"books_to,omitempty"`
 }
 
 // PluginList lists the server's add-ons. Callers check the request is an admin's first.
 func (s *Store) PluginList(ctx context.Context) ([]PluginRecord, error) {
-	rows, err := s.pool.Query(ctx, `select slug, name, kind, code_sha256, approved_at is not null, scopes
+	rows, err := s.pool.Query(ctx, `select slug, name, kind, code_sha256, approved_at is not null, scopes,
+		coalesce((select p.display_name || ' (' || p.username || ')' from public.profiles p where books_to in (p.id::text, p.username)), books_to, '')
 		from public.plugins where kind is not null order by slug`)
 	if err != nil {
 		return nil, err
@@ -294,6 +297,21 @@ func (s *Store) OpenWishes(ctx context.Context) ([]OpenWish, error) {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[OpenWish])
+}
+
+// BooksTo is the account that a service plugin's books become the books of.
+func (s *Store) BooksTo(ctx context.Context, account string) (id string, err error) {
+	err = s.pool.QueryRow(ctx, `select id::text from public.profiles where $1 in (id::text, username) and private.may(id, 'upload')`,
+		account).Scan(&id)
+	return id, translate(err)
+}
+
+// FillWishes moves wishes to the to-be-read list of whoever made them, and says how many it moved.
+// The books are one book in the forms it came in. One already got is left alone.
+func (s *Store) FillWishes(ctx context.Context, wishes, books []string) (filled int, err error) {
+	err = s.pool.QueryRow(ctx, `select count(*) filter (where private.fill_wish(w, $2::uuid[])) from unnest($1::uuid[]) w`,
+		wishes, books).Scan(&filled)
+	return filled, translate(err)
 }
 
 // QueueImport asks the worker to run an importer for an admin.

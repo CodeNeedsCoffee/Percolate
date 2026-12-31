@@ -19,7 +19,7 @@ import (
 const longestPass = 5 * time.Minute
 
 // service lets in a plugin that was approved with the scope.
-func (a *api) service(scope string, h http.HandlerFunc) http.HandlerFunc {
+func (a *api) service(scope string, h func(http.ResponseWriter, *http.Request, plugin.Plugin)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.services.worker == nil {
 			unavailable(w)
@@ -50,11 +50,11 @@ func (a *api) service(scope string, h http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "this service wasn't given that"})
 			return
 		}
-		h(w, r)
+		h(w, r, from)
 	}
 }
 
-func (a *api) openWishes(w http.ResponseWriter, r *http.Request) {
+func (a *api) openWishes(w http.ResponseWriter, r *http.Request, _ plugin.Plugin) {
 	wishes, err := a.store.OpenWishes(r.Context())
 	if err != nil {
 		writeError(w, err)

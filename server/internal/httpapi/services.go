@@ -41,6 +41,8 @@ func (a *api) serviceRoutes(mux *http.ServeMux, c config.Config, bg *worker.Work
 	mux.HandleFunc("GET /api/v1/lookup/works/{work}", a.member(a.lookupWork))
 	a.browseRoutes(mux)
 	mux.HandleFunc("GET /api/v1/service/wishes", a.service(plugin.Wishes, a.openWishes))
+	mux.HandleFunc("PUT /api/v1/service/books/{key}/{path...}", a.service(plugin.Books, a.sendBookFile))
+	mux.HandleFunc("POST /api/v1/service/books/{key}", a.service(plugin.Books, a.takeBook))
 	mux.HandleFunc("PUT /api/v1/books/{id}/details", a.member(a.setDetails))
 	mux.HandleFunc("POST /api/v1/files/{id}/convert", a.member(a.convertFile))
 	mux.HandleFunc("GET /api/v1/admin/update", a.admin(a.checkUpdate))

@@ -397,3 +397,141 @@ func TestServiceWishes(t *testing.T) {
 	}
 	w.json("GET", "/api/v1/service/wishes", reader, nil, 401)
 }
+
+func TestServiceBooks(t *testing.T) {
+	folder, key := t.TempDir(), strings.Repeat("k", 32)
+	w, _ := withServices(t, func(c *config.Config) { c.PluginDir = folder })
+	reader, child, late := id(560), id(561), id(562)
+	w.person(w.admin, "admin_t", false)
+	w.exec(`insert into private.staff values ($1) on conflict do nothing`, w.admin)
+	for i, who := range []string{reader, child, late} {
+		w.person(who, []string{"hoping_reader", "hoping_child", "hoping_late"}[i], false)
+	}
+	w.exec(`insert into public.account_limits (user_id, guardian_id, max_age, hide_unrated) values ($1, $2, 10, true) on conflict do nothing`, child, w.admin)
+	wish := func(who, format string) (id string) {
+		w.one(`insert into public.wishlist_items (user_id, title, format, formats) values ($1, 'The Brought Book', 'audiobook', array[$2]) returning id::text`, &id, who, format)
+		return id
+	}
+	manifest := func(slug, scopes string) {
+		dir := filepath.Join(folder, slug)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"X","kind":"service","secret":"`+key+`",`+scopes+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest("bringer", `"scopes":["books"],"books_to":"admin_t"`)
+	manifest("looker", `"scopes":["wishes"]`)
+	page := map[string]string{"Authorization": "Bearer " + tokenAt(t, w.admin, "aal2")}
+	_, _, data := w.call("GET", "/api/v1/admin/plugins", "", nil, page)
+	if !strings.Contains(string(data), "(admin_t)") {
+		t.Fatalf("the admin page isn't told whose the books become: %s", data)
+	}
+	w.exec(`update public.plugins set approved_at = now() where slug in ('bringer', 'looker')`)
+
+	send := func(slug, method, path, body string) (int, map[string]any) {
+		now := time.Now()
+		pass, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Issuer: slug, Audience: jwt.ClaimStrings{"percolate"},
+			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(time.Minute))}).SignedString([]byte(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, _, data := w.call(method, "/api/v1/service/books/"+path, "", strings.NewReader(body), map[string]string{"Authorization": "Bearer " + pass})
+		var out map[string]any
+		_ = json.Unmarshal(data, &out)
+		return code, out
+	}
+
+	if code, _ := send("looker", "PUT", "one/a.epub", "x"); code != 403 {
+		t.Fatalf("brought a book without the scope: %d", code)
+	}
+	w.json("POST", "/api/v1/service/books/one", reader, map[string]any{"title": "x"}, 401)
+	for _, bad := range []string{"one/x.exe", "one/..%2F..%2Fx.epub", "one/.hidden/x.epub", "One/x.epub", "one/a%5Cb.epub"} {
+		if code, _ := send("bringer", "PUT", bad, "x"); code != 400 && code != 404 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if code, _ := send("bringer", "POST", "one", `{"title":"Nothing sent"}`); code != 400 {
+		t.Fatalf("took a book with no files: %d", code)
+	}
+
+	first, again, small := wish(reader, "ebook"), wish(late, "audiobook"), wish(child, "ebook")
+	bring := func(wishes ...string) map[string]any {
+		t.Helper()
+		for name, body := range map[string]string{"A%20Folder/two.mp3": "brought-2", "A%20Folder/ten.mp3": "brought-10", "deep/er/book.epub": "brought-e", "cover.jpg": "jpg"} {
+			if code, out := send("bringer", "PUT", "one/"+name, body); code != 201 {
+				t.Fatalf("%s: %d %v", name, code, out)
+			}
+		}
+		list, _ := json.Marshal(wishes)
+		code, out := send("bringer", "POST", "one", `{"title":"The Brought Book","authors":["Bea Bringer"],"series":["Bringing #1"],"year":"2020","wishes":`+string(list)+`}`)
+		if code != 200 {
+			t.Fatalf("take: %d %v", code, out)
+		}
+		return out
+	}
+	out := bring(first, small)
+	if out["added"] != true || out["filled"] != 2.0 || len(out["books"].([]any)) != 2 {
+		t.Fatal(out)
+	}
+	if _, err := os.Stat(filepath.Join(w.dir, ".uploads", "books", "bringer.one")); !os.IsNotExist(err) {
+		t.Fatal("what was sent is still there")
+	}
+	books := out["books"].([]any)
+	var owned, files int
+	w.one(`select count(*) from public.books where id::text = any($1) and owner_id = $2`, &owned, books, w.admin)
+	w.one(`select count(*) from public.media_files where book_id::text = any($1)`, &files, books)
+	if owned != 2 || files != 5 { // a cover for each
+		t.Fatal(owned, files)
+	}
+
+	count := func(q string, args ...any) (n int) { w.one(q, &n, args...); return n }
+	listed := `select count(*) from public.playlist_items i join public.playlists p on p.id = i.playlist_id join public.media_files m on m.book_id = i.book_id
+		where p.user_id = $1 and p.kind = 'tbr' and m.kind = $2::public.file_kind`
+	told := `select count(*) from public.notifications where user_id = $1 and event = 'wish.filled' and data ->> 'title' = 'The Brought Book'`
+	if count(listed, reader, "ebook") != 1 || count(listed, reader, "audio") != 0 || count(told, reader) != 1 {
+		t.Fatal("the wish didn't move to the list in the form wanted, with one notice")
+	}
+	if count(listed, child, "ebook") != 1 || count(told, child) != 0 {
+		t.Fatal("a child was told of a book their limits hide, or it isn't waiting on their list")
+	}
+	see := func(who, table string) int {
+		t.Helper()
+		tx, err := w.s.Pool().Begin(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		var n int
+		if _, err := tx.Exec(context.Background(), `select set_config('request.jwt.claims', json_build_object('sub', $1::text, 'aal', 'aal2', 'role', 'authenticated')::text, true)`, who); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(context.Background(), `set local role authenticated`); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.QueryRow(context.Background(), `select count(*) from `+table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if see(reader, "public.wishlist_items") != 0 || see(reader, "public.playlist_items") != 1 || see(late, "public.wishlist_items") != 1 {
+		t.Fatal("a member should see the filled wish gone, the book on their list, and other wishes as they were")
+	}
+	brought := "public.books where title = 'The Brought Book'"
+	if see(child, brought) != 0 || see(reader, brought) != 1 {
+		t.Fatal("a child sees a book their limits hide, or the reader can't open theirs")
+	}
+
+	// the same again, as after an answer that got lost, and for somebody who wished later
+	out = bring(first, small, again)
+	if out["added"] != false || out["filled"] != 1.0 || count(told, reader) != 1 || count(told, late) != 1 || count(listed, late, "audio") != 2 {
+		t.Fatal(out)
+	}
+
+	// a book that is deleted for good gives the wish back
+	w.exec(`delete from public.books where id::text = any($1)`, books)
+	if see(reader, "public.wishlist_items") != 1 {
+		t.Fatal("the wish didn't come back")
+	}
+}

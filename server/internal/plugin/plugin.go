@@ -43,7 +43,10 @@ const Service = "service"
 // Wishes is the scope that lists every open wish, without who made it.
 const Wishes = "wishes"
 
-var scopes = []string{Wishes}
+// Books is the scope that adds books to one account's, and fills wishes with them.
+const Books = "books"
+
+var scopes = []string{Wishes, Books}
 
 // Plugin is one found in the plugin folder.
 type Plugin struct {
@@ -60,6 +63,8 @@ type Plugin struct {
 
 	// Scopes is what a Service plugin may ask for
 	Scopes []string `json:"-"`
+	// BooksTo is the account that the Books scope adds to, by its id or username
+	BooksTo string `json:"-"`
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -99,6 +104,7 @@ func Load(folder, slug string) (p Plugin, err error) {
 	var manifest struct {
 		Name, Kind, Exec, URL, Secret string
 		Scopes                        []string
+		BooksTo                       string `json:"books_to"`
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
@@ -121,9 +127,12 @@ func Load(folder, slug string) (p Plugin, err error) {
 		if len(manifest.Secret) < 32 || len(manifest.Scopes) == 0 {
 			return p, errors.New("plugin.json needs scopes, and a secret of at least 32 characters")
 		}
+		if slices.Contains(manifest.Scopes, Books) != (manifest.BooksTo != "") {
+			return p, errors.New("plugin.json needs books_to, the account that gets the books, with the books scope and only then")
+		}
 		manifest.Exec = "plugin.json" // there is no program
 	} else {
-		manifest.Scopes = []string{}
+		manifest.Scopes, manifest.BooksTo = []string{}, ""
 	}
 	for _, s := range manifest.Scopes {
 		if !slices.Contains(scopes, s) {
@@ -139,7 +148,8 @@ func Load(folder, slug string) (p Plugin, err error) {
 	}
 	return Plugin{Slug: slug, Name: manifest.Name, Kind: manifest.Kind, Digest: digest,
 		dir: dir, exec: filepath.Join(dir, manifest.Exec),
-		URL: strings.TrimRight(manifest.URL, "/"), Secret: manifest.Secret, Scopes: manifest.Scopes}, nil
+		URL: strings.TrimRight(manifest.URL, "/"), Secret: manifest.Secret, Scopes: manifest.Scopes,
+		BooksTo: manifest.BooksTo}, nil
 }
 
 // digest changes when any file in the folder does, so an approval covers exactly what was seen.

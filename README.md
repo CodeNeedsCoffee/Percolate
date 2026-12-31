@@ -225,7 +225,7 @@ you (they then allow faster requests). `PERCOLATE_LOOKUP=off` turns it off.
 
 **The root account.** An admin can make one account root, on that account's page under Members. It then works only on
 the admin page: in the apps and on e-readers it can't read or do anything, until this is undone. Only root sees
-everyone's open wishes (under Wishes), and only root can let a `service` plugin see them. Its books stay shared as they
+everyone's open wishes (under Wishes), and only root can let a `service` plugin see them or add books. Its books stay shared as they
 were. Notices to admins show in the app, so keep an ordinary admin as well if you want those.
 
 **Updates.** When an admin asks, the server asks GitHub for the latest release. Nothing about your server is
@@ -273,7 +273,7 @@ characters:
 
 Refill isn't told who is looking. Members with limits can't browse, as nothing there is rated.
 
-**Programs of your own that ask this server for things** (`service`) are not run by it either. `plugin.json` holds a
+**Programs of your own that ask this server for things, or bring it books** (`service`) are not run by it either. `plugin.json` holds a
 secret of at least 32 characters and the scopes the program wants:
 
 ```json
@@ -283,6 +283,19 @@ secret of at least 32 characters and the scopes the program wants:
 | Scope | Lets it ask for |
 |---|---|
 | `wishes` | `GET /api/v1/service/wishes`: every wish not yet got, private ones too. Title, author, forms, year and ISBN; never who made it, or their note |
+| `books` | Adding books to one account's, and filling wishes with them. `plugin.json` must then also name that account, by id or username: `"books_to": "ann"`. It has to be allowed to upload, and its storage limit applies |
+
+A book is brought in two steps, under a key the program chooses (`a-z`, `0-9` and `-`). Both can be repeated: the same
+files never make a second book, and a wish is filled once.
+
+1. `PUT /api/v1/service/books/<key>/<file name>` for each file, with its length: the audio, EPUB, PDF or comic files of
+   **one** book, in folders if it has them, and a cover picture if there is one.
+2. `POST /api/v1/service/books/<key>` with `{"title", "authors": [], "series": ["Name #1"], "isbn", "year", "wishes": []}`.
+   `wishes` holds the ids of the wishes it is for. The answer is `{"books": [ids], "added", "filled"}`.
+
+A filled wish leaves its owner's wish list, the book goes on their to-be-read list, and they get a notice (on their phone
+too, if they turned on that kind). They can open the book even if its owner's books aren't shared with them. A child's
+limits still apply: a book those hide appears on the child's list once a guardian allows it, and no notice is sent.
 
 It sends `Authorization: Bearer <pass>`, a JWT signed with the secret (HS256): `iss` the plugin's folder name, `aud`
 `percolate`, with `iat` and `exp` at most five minutes apart. Only the root account can approve one.

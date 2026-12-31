@@ -38,7 +38,7 @@ func Run(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 	}
 	res := Result{Found: len(items)}
 	for _, it := range items {
-		added, err := one(ctx, db, src, library, owner, it)
+		_, added, err := one(ctx, db, src, library, owner, it, func(from, to string) error { return copyInto(src, library, from, to) }, false)
 		switch {
 		case ctx.Err() != nil:
 			return res, ctx.Err()
@@ -76,9 +76,19 @@ func safe(s, fallback string) string {
 	return s
 }
 
-// one imports a single item. Audio and ebook in one folder become two books of one story.
-func one(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, owner string, it Item) (bool, error) {
-	added := false
+// Take imports one book whose files are in a folder of the library itself, by moving them. A book
+// that already holds exactly these files is returned instead, unless it is in the trash.
+func Take(ctx context.Context, db *pgxpool.Pool, library *os.Root, folder, owner string, it Item) (books []string, added bool, err error) {
+	src, err := fs.Sub(library.FS(), folder)
+	if err != nil {
+		return nil, false, err
+	}
+	return one(ctx, db, src, library, owner, it, func(from, to string) error { return library.Rename(folder+"/"+from, to) }, true)
+}
+
+// one imports a single item, using put to bring each book file to its place. Audio and ebook in one folder
+// become two books of one story.
+func one(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, owner string, it Item, put func(from, to string) error, again bool) (books []string, added bool, err error) {
 	work := ""
 	for _, set := range []struct {
 		kind  string
@@ -89,7 +99,7 @@ func one(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 		}
 		files, err := hashAll(src, set.kind, set.files)
 		if err != nil {
-			return added, err
+			return books, added, err
 		}
 		// skipped only when a book already holds exactly these files; sharing one track isn't enough
 		sums := make([][]byte, len(files))
@@ -99,24 +109,25 @@ func one(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 		var book, existing string
 		err = db.QueryRow(ctx, `select b.id::text, coalesce(b.work_id::text, '') from public.books b
 			join public.media_files m on m.book_id = b.id and m.kind = $2::public.file_kind
-			where b.owner_id = $1 group by b.id having array_agg(m.sha256 order by m.ordinal) = $3::bytea[] limit 1`,
-			owner, set.kind, sums).Scan(&book, &existing)
+			where b.owner_id = $1 and (b.deleted_at is null or not $4) group by b.id having array_agg(m.sha256 order by m.ordinal) = $3::bytea[] limit 1`,
+			owner, set.kind, sums, again).Scan(&book, &existing)
 		if err == nil {
 			if _, err := db.Exec(ctx, `insert into private.import_sources values ($1, $2) on conflict do nothing`, book, it.Key); err != nil {
-				return added, err
+				return books, added, err
 			}
 			work = existing
+			books = append(books, book)
 			continue
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return added, err
+			return books, added, err
 		}
-		if work, err = add(ctx, db, src, library, owner, it, set.kind, files, work); err != nil {
-			return added, err
+		if work, book, err = add(ctx, db, src, library, owner, it, set.kind, files, work, put); err != nil {
+			return books, added, err
 		}
-		added = true
+		books, added = append(books, book), true
 	}
-	return added, nil
+	return books, added, nil
 }
 
 func hashAll(src fs.FS, kind string, names []string) ([]copied, error) {
@@ -158,7 +169,7 @@ func copyInto(src fs.FS, library *os.Root, from, to string) error {
 	return library.Rename(to+".part", to)
 }
 
-func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, owner string, it Item, kind string, files []copied, work string) (string, error) {
+func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, owner string, it Item, kind string, files []copied, work string, put func(from, to string) error) (story, book string, err error) {
 	d := it.Details
 	author := "Unknown author"
 	if len(d.Authors) > 0 {
@@ -171,7 +182,7 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
-		return work, err
+		return work, "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -195,10 +206,9 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 			err = tx.QueryRow(ctx, `insert into public.works (title) values ($1) returning id::text`, d.Title).Scan(&work)
 		}
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	var book string
 	var duration *int64
 	if kind == "audio" && len(d.Chapters) > 0 {
 		ms := int64(d.Chapters[len(d.Chapters)-1].End * 1000)
@@ -208,7 +218,7 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 		values ($1, $2, $3, nullif($4,''), nullif($5,''), nullif($6,''), $7, nullif($8,''), nullif($9,''), $10) returning id::text`,
 		work, owner, d.Title, d.Subtitle, d.Description, d.Language, duration, isbn, asin, year(d.PublishedYear)).Scan(&book)
 	if err != nil {
-		return work, err
+		return work, "", err
 	}
 	for role, names := range map[string][]string{"author": d.Authors, "narrator": d.Narrators} {
 		for i, name := range names {
@@ -218,10 +228,10 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 				err = tx.QueryRow(ctx, `insert into public.people (name) values ($1) returning id::text`, name).Scan(&person)
 			}
 			if err != nil {
-				return work, err
+				return work, "", err
 			}
 			if _, err := tx.Exec(ctx, `insert into public.book_people values ($1, $2, $3, $4) on conflict do nothing`, book, person, role, i); err != nil {
-				return work, err
+				return work, "", err
 			}
 		}
 	}
@@ -233,10 +243,10 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 			err = tx.QueryRow(ctx, `insert into public.series (name) values ($1) returning id::text`, name).Scan(&series)
 		}
 		if err != nil {
-			return work, err
+			return work, "", err
 		}
 		if _, err := tx.Exec(ctx, `insert into public.book_series values ($1, $2, $3) on conflict do nothing`, book, series, number); err != nil {
-			return work, err
+			return work, "", err
 		}
 	}
 	if kind == "audio" {
@@ -244,7 +254,7 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 			if c.End > c.Start {
 				if _, err := tx.Exec(ctx, `insert into public.chapters values ($1, $2, $3, $4, $5)`,
 					book, i, c.Title, int64(c.Start*1000), int64(c.End*1000)); err != nil {
-					return work, err
+					return work, "", err
 				}
 			}
 		}
@@ -253,7 +263,7 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 	// the folder carries the book's id, so moving it by hand keeps the link
 	dir := path.Join(append(parts, safe(d.Title, "Book")+" ("+book[:8]+")")...)
 	if err := library.MkdirAll(dir, 0o750); err != nil {
-		return work, err
+		return work, "", err
 	}
 	done := false
 	defer func() {
@@ -269,12 +279,12 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 		}
 		used[strings.ToLower(name)] = true
 		key := dir + "/" + name
-		if err := copyInto(src, library, f.src, key); err != nil {
-			return work, err
+		if err := put(f.src, key); err != nil {
+			return work, "", err
 		}
 		if _, err := tx.Exec(ctx, `insert into public.media_files (book_id, kind, ordinal, storage_key, mime_type, size_bytes, sha256)
 			values ($1, $2, $3, $4, $5, $6, $7)`, book, f.kind, f.ordinal, key, f.mime, f.size, f.sum); err != nil {
-			return work, err
+			return work, "", err
 		}
 	}
 	if it.Cover != "" {
@@ -283,21 +293,21 @@ func add(ctx context.Context, db *pgxpool.Pool, src fs.FS, library *os.Root, own
 		if err == nil && info.Size() > 0 && copyInto(src, library, it.Cover, key) == nil {
 			if _, err := tx.Exec(ctx, `insert into public.media_files (book_id, kind, storage_key, mime_type, size_bytes)
 				values ($1, 'cover', $2, $3, $4)`, book, key, "image/"+strings.TrimPrefix(strings.Replace(path.Ext(key), "jpg", "jpeg", 1), "."), info.Size()); err != nil {
-				return work, err
+				return work, "", err
 			}
 		}
 	}
 	meta, _ := json.MarshalIndent(map[string]any{"percolate_id": book, "title": d.Title, "authors": d.Authors,
 		"narrators": d.Narrators, "series": d.Series, "isbn": isbn, "asin": asin, "chapters": d.Chapters}, "", "  ")
 	if err := library.WriteFile(dir+"/metadata.json", meta, 0o640); err != nil {
-		return work, err
+		return work, "", err
 	}
 	if _, err := tx.Exec(ctx, `insert into private.import_sources values ($1, $2)`, book, it.Key); err != nil {
-		return work, err
+		return work, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return work, err
+		return work, "", err
 	}
 	done = true
-	return work, nil
+	return work, book, nil
 }

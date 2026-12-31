@@ -189,8 +189,14 @@ paths:
     get: { summary: "current, latest, newer, url, checked_at", responses: { "200": { description: Status } } }
   /service/wishes:
     get: { summary: "For an approved service plugin with the wishes scope: wishes (id, title, author, format, formats, isbn, year, created_at), without who made them. Needs the plugin's signed pass, not a sign-in", responses: { "200": { description: Wishes }, "401": { description: "Not a valid pass" }, "403": { description: "The plugin wasn't given this scope" } } }
+  /service/books/{key}/{path}:
+    parameters: [{ name: key, in: path, required: true, schema: { type: string } }, { name: path, in: path, required: true, schema: { type: string } }]
+    put: { summary: "For an approved service plugin with the books scope: one file of a book, with its Content-Length", responses: { "201": { description: Received }, "400": { description: "A name, type or length that can't be used" }, "409": { description: "Something else is being done with this book" }, "507": { description: Not enough storage } } }
+  /service/books/{key}:
+    parameters: [{ name: key, in: path, required: true, schema: { type: string } }]
+    post: { summary: "Makes what was sent one book (title, authors, series, isbn, year) and fills wishes (ids) with it. Answers books, added and filled; safe to repeat", responses: { "200": { description: Taken in }, "400": { description: "No files were sent, or the description can't be used" }, "409": { description: "Busy, or the account in books_to can't have it" }, "507": { description: Not enough storage } } }
   /admin/plugins:
-    get: { summary: "plugins (slug, name, kind, code_sha256, approved, scopes) and confined: false when this server can't limit what they reach", responses: { "200": { description: Plugins } } }
+    get: { summary: "plugins (slug, name, kind, code_sha256, approved, scopes, books_to) and confined: false when this server can't limit what they reach", responses: { "200": { description: Plugins } } }
   /admin/plugins/{slug}:
     parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
     put: { summary: "Send {approved, code_sha256} with the digest that was shown", responses: { "200": { description: Saved } } }

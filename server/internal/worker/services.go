@@ -58,6 +58,25 @@ func (w *Worker) upkeep(ctx context.Context) error {
 // an upload nobody has added to for this long is given up
 const uploadIdle = 3 * 24 * time.Hour
 
+// serviceBooks holds, under .uploads, what service plugins have sent of books not yet taken in.
+const serviceBooks = "books"
+
+func (w *Worker) dropStaleBooks() error {
+	books, err := fs.ReadDir(w.Library.FS(), ".uploads/"+serviceBooks)
+	if err != nil {
+		return err
+	}
+	for _, b := range books {
+		if info, err := b.Info(); err != nil || time.Since(info.ModTime()) < uploadIdle {
+			continue
+		}
+		if err := w.Library.RemoveAll(".uploads/" + serviceBooks + "/" + b.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (w *Worker) dropStaleUploads() error {
 	entries, err := fs.ReadDir(w.Library.FS(), ".uploads")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -67,6 +86,12 @@ func (w *Worker) dropStaleUploads() error {
 		return err
 	}
 	for _, e := range entries {
+		if e.Name() == serviceBooks {
+			if err := w.dropStaleBooks(); err != nil {
+				return err
+			}
+			continue
+		}
 		id, isPart := strings.CutSuffix(e.Name(), ".part")
 		if info, err := e.Info(); !isPart || err != nil || time.Since(info.ModTime()) < uploadIdle {
 			continue
