@@ -106,7 +106,7 @@ async function editBook(b) {
     const file = picture.files[0];
     if (!file) return toast('Choose a picture first.', 8);
     await fresh();
-    const res = await reach(`/api/v1/admin/books/${b.id}/cover`, { method: 'PUT', headers: { Authorization: 'Bearer ' + token }, body: file });
+    const res = await reach(`/api/v1/admin/books/${b.id}/cover`, { method: 'PUT', headers: { ...HERE, Authorization: 'Bearer ' + token }, body: file });
     if (!res.ok) throw Object.assign(new Error(explain(res.status, await res.json().catch(() => null))), { status: res.status });
     clearCovers(b.id);
     b.cover = true;
@@ -217,7 +217,7 @@ async function upload(file, about, progress) {
     progress(at);
     const res = await reach('/api/v1/uploads/' + id, {
       method: 'PATCH', body: file.slice(at, at + piece),
-      headers: { Authorization: 'Bearer ' + token, 'Upload-Offset': String(at) },
+      headers: { ...HERE, Authorization: 'Bearer ' + token, 'Upload-Offset': String(at) },
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(explain(res.status, body));

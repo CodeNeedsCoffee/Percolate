@@ -244,11 +244,13 @@ type PluginRecord struct {
 	Kind     string `json:"kind"`
 	Digest   string `json:"code_sha256"`
 	Approved bool   `json:"approved"`
+	// Scopes is what a service plugin may ask this server for.
+	Scopes []string `json:"scopes"`
 }
 
 // PluginList lists the server's add-ons. Callers check the request is an admin's first.
 func (s *Store) PluginList(ctx context.Context) ([]PluginRecord, error) {
-	rows, err := s.pool.Query(ctx, `select slug, name, kind, code_sha256, approved_at is not null
+	rows, err := s.pool.Query(ctx, `select slug, name, kind, code_sha256, approved_at is not null, scopes
 		from public.plugins where kind is not null order by slug`)
 	if err != nil {
 		return nil, err
@@ -264,6 +266,34 @@ func (s *Store) ApprovePlugin(ctx context.Context, slug, digest string, approved
 		return ErrNotFound
 	}
 	return translate(err)
+}
+
+// PluginScopes is what approving a plugin would let it ask for.
+func (s *Store) PluginScopes(ctx context.Context, slug string) (scopes []string, err error) {
+	err = s.pool.QueryRow(ctx, `select scopes from public.plugins where slug = $1`, slug).Scan(&scopes)
+	return scopes, translate(err)
+}
+
+// OpenWish is a wish as a service plugin sees it: the book, and never who wants it.
+type OpenWish struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Author    string    `json:"author"`
+	Format    string    `json:"format"`
+	Formats   []string  `json:"formats"` // empty is any of them, null a wish that only has a format
+	ISBN      string    `json:"isbn"`
+	Year      int       `json:"year"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// OpenWishes lists every wish not yet got. Callers check that the plugin was given that scope.
+func (s *Store) OpenWishes(ctx context.Context) ([]OpenWish, error) {
+	rows, err := s.pool.Query(ctx, `select id::text, title, coalesce(author, ''), format::text, formats, coalesce(isbn, ''),
+		coalesce(year, 0)::int, created_at from public.wishlist_items where got_at is null order by created_at limit 1000`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[OpenWish])
 }
 
 // QueueImport asks the worker to run an importer for an admin.

@@ -40,6 +40,7 @@ func (a *api) serviceRoutes(mux *http.ServeMux, c config.Config, bg *worker.Work
 	mux.HandleFunc("PUT /api/v1/books/{id}/cover", a.member(a.setPaperCover))
 	mux.HandleFunc("GET /api/v1/lookup/works/{work}", a.member(a.lookupWork))
 	a.browseRoutes(mux)
+	mux.HandleFunc("GET /api/v1/service/wishes", a.service(plugin.Wishes, a.openWishes))
 	mux.HandleFunc("PUT /api/v1/books/{id}/details", a.member(a.setDetails))
 	mux.HandleFunc("POST /api/v1/files/{id}/convert", a.member(a.convertFile))
 	mux.HandleFunc("GET /api/v1/admin/update", a.admin(a.checkUpdate))
@@ -297,13 +298,23 @@ func (a *api) installPlugin(w http.ResponseWriter, r *http.Request, u auth.User)
 	writeError(w, store.ErrNotFound)
 }
 
-func (a *api) approvePlugin(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (a *api) approvePlugin(w http.ResponseWriter, r *http.Request, u auth.User) {
 	var in struct {
 		Approved bool   `json:"approved"`
 		Digest   string `json:"code_sha256"`
 	}
 	if !readJSON(w, r, &in) {
 		return
+	}
+	if in.Approved {
+		scopes, err := a.store.PluginScopes(r.Context(), r.PathValue("slug"))
+		if err == nil && len(scopes) > 0 {
+			err = a.store.RequireRoot(r.Context(), u)
+		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
 	}
 	if err := a.store.ApprovePlugin(r.Context(), r.PathValue("slug"), in.Digest, in.Approved); err != nil {
 		writeError(w, err)

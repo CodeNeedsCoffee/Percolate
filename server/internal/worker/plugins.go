@@ -31,10 +31,10 @@ func (w *Worker) Register(ctx context.Context) error {
 	slugs := []string{}
 	for _, p := range found {
 		slugs = append(slugs, p.Slug)
-		if _, err := w.DB.Exec(ctx, `insert into public.plugins as x (slug, name, kind, code_sha256) values ($1, $2, $3, $4)
-			on conflict (slug) do update set name = excluded.name, kind = excluded.kind, code_sha256 = excluded.code_sha256,
+		if _, err := w.DB.Exec(ctx, `insert into public.plugins as x (slug, name, kind, code_sha256, scopes) values ($1, $2, $3, $4, $5)
+			on conflict (slug) do update set name = excluded.name, kind = excluded.kind, code_sha256 = excluded.code_sha256, scopes = excluded.scopes,
 				approved_at = case when x.code_sha256 = excluded.code_sha256 then x.approved_at end`,
-			p.Slug, p.Name, p.Kind, p.Digest); err != nil {
+			p.Slug, p.Name, p.Kind, p.Digest, p.Scopes); err != nil {
 			return err
 		}
 	}

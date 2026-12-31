@@ -70,7 +70,8 @@ const PROVIDERS = { google: 'Google', apple: 'Apple' };
 const PLATFORMS = { ios: 'iPhone or iPad', android: 'Android', web: 'Web', koreader: 'KOReader', other: 'Other device' };
 // one member, with everything that can be done to them
 async function member(id) {
-  const m = (await rpc('admin_members')).find(x => x.id === id);
+  const [members, roots] = await Promise.all([rpc('admin_members'), rpc('admin_roots')]);
+  const m = members.find(x => x.id === id);
   if (!m) return go('Members');
   const again = () => member(id);
   const mine = id === me().sub;
@@ -106,6 +107,14 @@ async function member(id) {
         `${mine ? 'That’s you: this page will ask you to sign in again. ' : 'They are signed out everywhere. '}They can still use an emailed code. Signing in with a ${by} account that has their sign-in email links it again.`)));
   }
   actions.push(row('Sign out everywhere', 'Every device has to sign in again', danger('Sign out', `Sign ${m.display_name} out everywhere?`, () => act(() => rpc('admin_sign_out', { p_user: id }), 'Signed out'), mine ? 'That’s you: this page will ask you to sign in again too.' : 'Every device has to sign in again.')));
+  // the first root is any admin's to choose, and after that a root's
+  if (m.admin && (!roots.length || roots.includes(me().sub))) {
+    const set = on => async () => { await rpc('admin_set_root', { p_user: id, p_root: on }); toast(on ? 'Now the root account' : 'No longer the root account'); await render(); };
+    actions.push(roots.includes(id)
+      ? row('Root account', 'Works only on this page, and sees everyone’s wishes', danger('Remove root', `Stop ${m.display_name} being the root account?`, set(false), 'They stay an admin and can use the apps again. They no longer see everyone’s wishes.'))
+      : row('Root account', 'Works only on this page, not in Steeped, and sees everyone’s wishes', careful('Make root', `Make ${m.display_name} the root account?`, set(true),
+        `${mine ? 'That’s you. You' : 'They'} won’t be able to use Steeped or an e-reader with this account any more. Its books stay shared as they are, but its places, shelves and wishes can’t be opened there until you undo this.`)));
+  }
   if (!mine) {
     if (m.second_factor) {
       actions.push(row('Lost second factor', 'Only after you’re sure it’s really them',
@@ -131,7 +140,7 @@ async function member(id) {
   }
 
   show('member ' + id, back('Back to members', () => go('Members')), h1(m.display_name),
-    note(['@' + m.username, m.email && !m.child && m.email, m.admin && 'admin', m.disabled && 'disabled', m.second_factor && 'two-factor on', 'last seen ' + when(m.last_seen)].filter(Boolean).join(', ')),
+    note(['@' + m.username, m.email && !m.child && m.email, m.admin && (roots.includes(id) ? 'root account' : 'admin'), m.disabled && 'disabled', m.second_factor && 'two-factor on', 'last seen ' + when(m.last_seen)].filter(Boolean).join(', ')),
     m.child ? note(`Child of ${m.guardian}. Sees up to age ${m.max_age}, spice ${m.max_spice}; social features ${m.social_open ? 'open' : 'closed'}. The guardian changes these in the app.`) : null,
     h2('Permissions'), list([
       m.admin ? row('Upload, share and invite', 'Admins always can') : [row('Upload', 'Add books of their own', p.upload), row('Share', 'Let others see their books', p.share), row('Invites', 'How many people they may invite', p.invites),

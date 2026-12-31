@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/auth"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/config"
 	"github.com/CodeNeedsCoffee/Percolate/server/internal/convert/rartest"
@@ -314,4 +316,84 @@ func TestBrowse(t *testing.T) {
 	answer = 401 // the servers' secrets differ, which isn't the reader's sign-in
 	w.json("GET", "/api/v1/browse/shelves", reader, nil, 502)
 	w.json("GET", "/api/v1/browse/cover?url=http://localhost/x", reader, nil, 404)
+}
+
+func TestServiceWishes(t *testing.T) {
+	folder, key := t.TempDir(), strings.Repeat("k", 32)
+	w, _ := withServices(t, func(c *config.Config) { c.PluginDir = folder })
+	reader := id(540)
+	w.person(w.admin, "admin_t", false)
+	w.exec(`delete from private.staff where user_id <> $1`, w.admin)
+	w.exec(`insert into private.staff values ($1) on conflict do nothing`, w.admin)
+	w.exec(`update private.staff set root = false`)
+	t.Cleanup(func() { w.exec(`update private.staff set root = false`) })
+	w.person(reader, "wishing_reader", false)
+	w.exec(`insert into public.wishlist_items (user_id, title, author, format, formats, note) values ($1, 'Wanted by one', 'Ann', 'audiobook', '{audiobook,ebook}', 'for my sister')`, reader)
+	w.exec(`insert into public.wishlist_items (user_id, title, format, got_at) values ($1, 'Got already', 'ebook', now())`, reader)
+
+	dir := filepath.Join(folder, "a-fetcher")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"Fetcher","kind":"service","secret":"`+key+`","scopes":["wishes"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	page := map[string]string{"Authorization": "Bearer " + tokenAt(t, w.admin, "aal2"), "X-Percolate-Page": "admin"}
+	_, _, data := w.call("GET", "/api/v1/admin/plugins", "", nil, page)
+	var list struct{ Plugins []map[string]any }
+	if err := json.Unmarshal(data, &list); err != nil || len(list.Plugins) == 0 || list.Plugins[0]["slug"] != "a-fetcher" || list.Plugins[0]["scopes"].([]any)[0] != "wishes" {
+		t.Fatalf("%s", data)
+	}
+	approve := func(headers map[string]string) int {
+		body, _ := json.Marshal(map[string]any{"approved": true, "code_sha256": list.Plugins[0]["code_sha256"]})
+		code, _, _ := w.call("PUT", "/api/v1/admin/plugins/a-fetcher", "", bytes.NewReader(body), headers)
+		return code
+	}
+	ask := func(iss, aud, secret string, life time.Duration) (int, string) {
+		now := time.Now()
+		pass, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Issuer: iss, Audience: jwt.ClaimStrings{aud},
+			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(life))}).SignedString([]byte(secret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, _, data := w.call("GET", "/api/v1/service/wishes", "", nil, map[string]string{"Authorization": "Bearer " + pass})
+		return code, string(data)
+	}
+
+	if code := approve(page); code != 403 {
+		t.Fatalf("an admin who isn't root granted wishes: %d", code)
+	}
+	if code, _ := ask("a-fetcher", "percolate", key, time.Minute); code != 401 {
+		t.Fatalf("let in before it was approved: %d", code)
+	}
+	w.exec(`update private.staff set root = true where user_id = $1`, w.admin)
+	if code := approve(map[string]string{"Authorization": page["Authorization"]}); code != 403 {
+		t.Fatalf("root worked away from the admin page: %d", code)
+	}
+	if code := approve(page); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	w.json("GET", "/api/v1/features", w.admin, nil, 403) // as an app would ask
+
+	code, body := ask("a-fetcher", "percolate", key, time.Minute)
+	if code != 200 || !strings.Contains(body, "Wanted by one") || strings.Contains(body, "Got already") {
+		t.Fatal(code, body)
+	}
+	for _, private := range []string{reader, "wishing_reader", "for my sister"} {
+		if strings.Contains(body, private) {
+			t.Fatalf("says %q: %s", private, body)
+		}
+	}
+	for what, got := range map[string]func() (int, string){
+		"another secret":   func() (int, string) { return ask("a-fetcher", "percolate", strings.Repeat("x", 32), time.Minute) },
+		"another audience": func() (int, string) { return ask("a-fetcher", "refill-books", key, time.Minute) },
+		"another name":     func() (int, string) { return ask("refill", "percolate", key, time.Minute) },
+		"a long pass":      func() (int, string) { return ask("a-fetcher", "percolate", key, time.Hour) },
+		"an old pass":      func() (int, string) { return ask("a-fetcher", "percolate", key, -time.Minute) },
+	} {
+		if code, _ := got(); code != 401 {
+			t.Errorf("%s: %d", what, code)
+		}
+	}
+	w.json("GET", "/api/v1/service/wishes", reader, nil, 401)
 }

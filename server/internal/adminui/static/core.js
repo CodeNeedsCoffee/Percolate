@@ -203,9 +203,11 @@ async function call(url, options = {}, auth = token) {
 }
 const send = (url, body, method, headers) => call(url, { method: method || (body ? 'POST' : 'GET'), body: body ? JSON.stringify(body) : undefined, headers });
 const authCall = (path, body, method = 'POST') => send(server.auth_url + path, body, method);
-const api = (path, body, method) => send('/api/v1' + path, body, method);
-const rpc = (name, args) => send(server.supabase_url + '/rest/v1/rpc/' + name, args || {});
-const rest = (path, body, method, headers) => send(server.supabase_url + '/rest/v1/' + path, body, method, headers);
+// a root account works nowhere but here, so the database and the server are told where this is
+const HERE = { 'X-Percolate-Page': 'admin' };
+const api = (path, body, method) => send('/api/v1' + path, body, method, HERE);
+const rpc = (name, args) => send(server.supabase_url + '/rest/v1/rpc/' + name, args || {}, 'POST', HERE);
+const rest = (path, body, method, headers) => send(server.supabase_url + '/rest/v1/' + path, body, method, { ...HERE, ...headers });
 const me = () => JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
 
 // key names what is on screen: coming to something new starts at its top, redrawing it doesn't
@@ -249,7 +251,7 @@ addEventListener('popstate', async () => {
 });
 const fromAddress = () => SECTIONS.find(s => '#' + s === location.hash.split('/')[0]) || 'Overview';
 
-const SECTIONS = ['Overview', 'Members', 'Books', 'Sharing', 'Import', 'Jobs', 'Duplicates', 'Reports', 'Backups', 'Updates', 'Server', 'Settings'];
+const SECTIONS = ['Overview', 'Members', 'Books', 'Wishes', 'Sharing', 'Import', 'Jobs', 'Duplicates', 'Reports', 'Backups', 'Updates', 'Server', 'Settings'];
 let counts = {};
 function drawNav() {
   const nav = $('nav');
@@ -441,7 +443,7 @@ function cover(b, className = 'cover') {
   const img = el('img', { className, alt: '' });
   if (!b.cover) return img;
   if (!covers.has(b.id)) {
-    covers.set(b.id, fresh().then(() => fetch(`/api/v1/admin/books/${b.id}/cover`, { headers: { Authorization: 'Bearer ' + token } }))
+    covers.set(b.id, fresh().then(() => fetch(`/api/v1/admin/books/${b.id}/cover`, { headers: { ...HERE, Authorization: 'Bearer ' + token } }))
       .then(r => (r.ok ? r.blob() : null)).then(x => x && URL.createObjectURL(x)).catch(() => null));
   }
   covers.get(b.id).then(u => { if (u) img.src = u; });

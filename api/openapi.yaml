@@ -187,8 +187,10 @@ paths:
     post: { summary: Install one; it still needs approval, responses: { "201": { description: Installed } } }
   /admin/update:
     get: { summary: "current, latest, newer, url, checked_at", responses: { "200": { description: Status } } }
+  /service/wishes:
+    get: { summary: "For an approved service plugin with the wishes scope: wishes (id, title, author, format, formats, isbn, year, created_at), without who made them. Needs the plugin's signed pass, not a sign-in", responses: { "200": { description: Wishes }, "401": { description: "Not a valid pass" }, "403": { description: "The plugin wasn't given this scope" } } }
   /admin/plugins:
-    get: { summary: "plugins (slug, name, kind, code_sha256, approved) and confined: false when this server can't limit what they reach", responses: { "200": { description: Plugins } } }
+    get: { summary: "plugins (slug, name, kind, code_sha256, approved, scopes) and confined: false when this server can't limit what they reach", responses: { "200": { description: Plugins } } }
   /admin/plugins/{slug}:
     parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
     put: { summary: "Send {approved, code_sha256} with the digest that was shown", responses: { "200": { description: Saved } } }

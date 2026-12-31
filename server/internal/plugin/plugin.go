@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -29,10 +30,20 @@ var Kinds = map[string]time.Duration{
 	"backup":   12 * time.Hour, // a first upload of a whole library is slow
 	"import":   2 * time.Hour,
 	Browse:     0, // never run
+	Service:    0, // nor this
 }
 
 // Browse is the kind that is only an address and a secret: a Refill server to look for books at.
 const Browse = "browse"
+
+// Service is another program of the host's that asks this server for things. It is only a secret and
+// the scopes it wants, which the root account grants by approving it.
+const Service = "service"
+
+// Wishes is the scope that lists every open wish, without who made it.
+const Wishes = "wishes"
+
+var scopes = []string{Wishes}
 
 // Plugin is one found in the plugin folder.
 type Plugin struct {
@@ -46,6 +57,9 @@ type Plugin struct {
 	// where a Browse plugin's server is, and what the two share
 	URL    string `json:"-"`
 	Secret string `json:"-"`
+
+	// Scopes is what a Service plugin may ask for
+	Scopes []string `json:"-"`
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -82,7 +96,10 @@ func Load(folder, slug string) (p Plugin, err error) {
 	if err != nil {
 		return p, err
 	}
-	var manifest struct{ Name, Kind, Exec, URL, Secret string }
+	var manifest struct {
+		Name, Kind, Exec, URL, Secret string
+		Scopes                        []string
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
 		return p, errors.New("there is no plugin.json")
@@ -91,7 +108,7 @@ func Load(folder, slug string) (p Plugin, err error) {
 		return p, errors.New("plugin.json can't be read")
 	}
 	if _, ok := Kinds[manifest.Kind]; !ok {
-		return p, errors.New("kind must be backup, browse, import, metadata or notify")
+		return p, errors.New("kind must be backup, browse, import, metadata, notify or service")
 	}
 	if manifest.Kind == Browse {
 		u, err := url.Parse(manifest.URL)
@@ -99,6 +116,19 @@ func Load(folder, slug string) (p Plugin, err error) {
 			return p, errors.New("plugin.json needs a url, and a secret of at least 32 characters")
 		}
 		manifest.Exec = "plugin.json" // there is no program
+	}
+	if manifest.Kind == Service {
+		if len(manifest.Secret) < 32 || len(manifest.Scopes) == 0 {
+			return p, errors.New("plugin.json needs scopes, and a secret of at least 32 characters")
+		}
+		manifest.Exec = "plugin.json" // there is no program
+	} else {
+		manifest.Scopes = []string{}
+	}
+	for _, s := range manifest.Scopes {
+		if !slices.Contains(scopes, s) {
+			return p, fmt.Errorf("there is no scope called %q", s)
+		}
 	}
 	if manifest.Name == "" || len(manifest.Name) > 100 || !filepath.IsLocal(manifest.Exec) {
 		return p, errors.New("plugin.json needs a name, and an exec naming a file in the folder")
@@ -109,7 +139,7 @@ func Load(folder, slug string) (p Plugin, err error) {
 	}
 	return Plugin{Slug: slug, Name: manifest.Name, Kind: manifest.Kind, Digest: digest,
 		dir: dir, exec: filepath.Join(dir, manifest.Exec),
-		URL: strings.TrimRight(manifest.URL, "/"), Secret: manifest.Secret}, nil
+		URL: strings.TrimRight(manifest.URL, "/"), Secret: manifest.Secret, Scopes: manifest.Scopes}, nil
 }
 
 // digest changes when any file in the folder does, so an approval covers exactly what was seen.

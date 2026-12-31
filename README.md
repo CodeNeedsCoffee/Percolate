@@ -223,6 +223,11 @@ book is deleted, so it takes about twice the space on disk.
 admin looks a book up. Set `PERCOLATE_CONTACT` to an email or web address if you want them to be able to reach
 you (they then allow faster requests). `PERCOLATE_LOOKUP=off` turns it off.
 
+**The root account.** An admin can make one account root, on that account's page under Members. It then works only on
+the admin page: in the apps and on e-readers it can't read or do anything, until this is undone. Only root sees
+everyone's open wishes (under Wishes), and only root can let a `service` plugin see them. Its books stay shared as they
+were. Notices to admins show in the app, so keep an ordinary admin as well if you want those.
+
 **Updates.** When an admin asks, the server asks GitHub for the latest release. Nothing about your server is
 sent. `PERCOLATE_UPDATE_CHECK=off` turns it off.
 
@@ -267,6 +272,20 @@ characters:
 ```
 
 Refill isn't told who is looking. Members with limits can't browse, as nothing there is rated.
+
+**Programs of your own that ask this server for things** (`service`) are not run by it either. `plugin.json` holds a
+secret of at least 32 characters and the scopes the program wants:
+
+```json
+{ "name": "My shelf helper", "kind": "service", "secret": "...", "scopes": ["wishes"] }
+```
+
+| Scope | Lets it ask for |
+|---|---|
+| `wishes` | `GET /api/v1/service/wishes`: every wish not yet got, private ones too. Title, author, forms, year and ISBN; never who made it, or their note |
+
+It sends `Authorization: Bearer <pass>`, a JWT signed with the secret (HS256): `iss` the plugin's folder name, `aud`
+`percolate`, with `iat` and `exp` at most five minutes apart. Only the root account can approve one.
 
 Set `PERCOLATE_PLUGIN_CATALOG` to the https address of a list of plugins to install them from the admin page. The
 list is JSON: `[{"slug", "name", "kind", "description", "version", "url", "sha256"}]`, where `url` is a zip of the

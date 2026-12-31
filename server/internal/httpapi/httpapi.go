@@ -173,6 +173,7 @@ func (a *api) signedIn(h func(http.ResponseWriter, *http.Request, auth.User)) ht
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if ok {
 			if u, err := a.auth.Verify(r.Context(), token); err == nil {
+				u.AdminPage = r.Header.Get("X-Percolate-Page") == "admin"
 				h(w, r, u)
 				return
 			}

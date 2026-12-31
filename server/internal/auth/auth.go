@@ -23,6 +23,8 @@ type User struct {
 	ID     string
 	AAL    string
 	Claims string
+	// AdminPage says the request came from the admin page, the one place a root account works.
+	AdminPage bool
 }
 
 // Verifier accepts tokens from one Supabase project: ES256 keys published by the project,

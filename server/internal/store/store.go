@@ -57,6 +57,11 @@ func (s *Store) asUser(ctx context.Context, u auth.User, f func(pgx.Tx) error) e
 	if _, err := tx.Exec(ctx, `select set_config('request.jwt.claims', $1, true)`, u.Claims); err != nil {
 		return err
 	}
+	if u.AdminPage {
+		if _, err := tx.Exec(ctx, `select set_config('request.headers', '{"x-percolate-page":"admin"}', true)`); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(ctx, `set local role authenticated`); err != nil {
 		return err
 	}
@@ -282,6 +287,14 @@ func (s *Store) RequireAdmin(ctx context.Context, u auth.User) error {
 			return ErrNotAllowed
 		}
 		return nil
+	})
+}
+
+// RequireRoot fails unless the session is a root account's, on the admin page.
+func (s *Store) RequireRoot(ctx context.Context, u auth.User) error {
+	return s.asUser(ctx, u, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `select private.must_root()`)
+		return err
 	})
 }
 
